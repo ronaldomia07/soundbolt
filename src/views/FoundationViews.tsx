@@ -314,10 +314,12 @@ export function GameProfilesView({
   const [name, setName] = useState("");
   const [executable, setExecutable] = useState("");
   const [boardId, setBoardId] = useState(soundboards[0]?.id ?? "board-main");
+  const [personalAudioEnabled, setPersonalAudioEnabled] = useState(true);
+  const [virtualMicEnabled, setVirtualMicEnabled] = useState(false);
   async function submitProfile() {
-    if (!name.trim() || !executable.trim()) return;
-    await onCreateProfile({ name: name.trim(), executable_name: executable.trim().toLowerCase().endsWith(".exe") ? executable.trim() : executable.trim()+".exe", board_id: boardId, virtual_mic_enabled: false, personal_audio_enabled: true, voice_triggers_enabled: false });
-    setName(""); setExecutable(""); setShowCreate(false);
+    if (!name.trim() || !executable.trim() || (!personalAudioEnabled && !virtualMicEnabled)) return;
+    await onCreateProfile({ name: name.trim(), executable_name: executable.trim().toLowerCase().endsWith(".exe") ? executable.trim() : executable.trim()+".exe", board_id: boardId, virtual_mic_enabled: virtualMicEnabled, personal_audio_enabled: personalAudioEnabled, voice_triggers_enabled: false });
+    setName(""); setExecutable(""); setPersonalAudioEnabled(true); setVirtualMicEnabled(false); setShowCreate(false);
   }
   return (
     <div className="space-y-4">
@@ -328,7 +330,9 @@ export function GameProfilesView({
         <input value={name} onChange={e => setName(e.target.value)} placeholder="Profile name (e.g. Valorant)" className="rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-xs text-white" />
         <input value={executable} onChange={e => setExecutable(e.target.value)} placeholder="Game executable (e.g. VALORANT-Win64-Shipping.exe)" className="rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-xs text-white" />
         <select value={boardId} onChange={e => setBoardId(e.target.value)} className="rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-xs text-white">{soundboards.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
-        <button type="button" onClick={submitProfile} className="rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white md:col-span-3">Save Game Profile</button>
+        <label className="flex items-center gap-2 rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-xs text-zinc-300"><input type="checkbox" checked={personalAudioEnabled} onChange={e => setPersonalAudioEnabled(e.target.checked)} /> Personal output</label>
+        <label className="flex items-center gap-2 rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-xs text-zinc-300"><input type="checkbox" checked={virtualMicEnabled} onChange={e => setVirtualMicEnabled(e.target.checked)} /> Virtual microphone</label>
+        <button type="button" disabled={!personalAudioEnabled && !virtualMicEnabled} onClick={submitProfile} className="rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 md:col-span-3">Save Game Profile</button>
       </div>}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
       {profiles.map((profile) => {
