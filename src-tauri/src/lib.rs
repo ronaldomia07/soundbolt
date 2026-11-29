@@ -360,7 +360,7 @@ impl AudioEngine {
                                 let mut next_sinks = Vec::new();
                                 for (_, handle, bus_gain, _) in &outputs {
                                     let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
-                                    let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
+                                    let source = (Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?).convert_samples::<f32>();
                                     let sink = Sink::try_new(handle).map_err(|e| format!("Audio playback failed: {e}"))?;
                                     sink.set_volume((volume * *bus_gain).clamp(0.0, 1.0));
                                     if config.limiter_enabled { sink.append(PeakLimiter::new(source)); }
@@ -398,7 +398,7 @@ impl AudioEngine {
                                     if active.sinks.first().map(|s| !s.empty()).unwrap_or(false) {
                                         for sink in &active.sinks {
                                             let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
-                                            let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
+                                            let source = (Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?).convert_samples::<f32>();
                                             if config.limiter_enabled {
                                                 sink.append(PeakLimiter::new(source));
                                             } else {
@@ -413,7 +413,7 @@ impl AudioEngine {
                             let mut next_sinks = Vec::new();
                             for (_, handle, bus_gain, _) in &outputs {
                                 let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
-                                let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
+                                let source = (Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?).convert_samples::<f32>();
                                 let sink = Sink::try_new(handle).map_err(|e| format!("Audio playback failed: {e}"))?;
                                 sink.set_volume((volume * *bus_gain).clamp(0.0, 1.0));
                                 if config.limiter_enabled {
@@ -767,7 +767,7 @@ fn reset_settings(state: State<'_, AppState>, app: tauri::AppHandle) -> Result<V
     let db=state.db.lock().map_err(|e|e.to_string())?;
     db.execute("UPDATE settings SET json=?1 WHERE id=1",params![settings.to_string()]).map_err(|e|e.to_string())?;
     drop(db);
-    if let Ok(mut audio) = state.audio.lock() { *audio = None; }
+    if let Ok(mut audio) = state.audio.lock() { *audio = None; };
     app.autolaunch().disable().map_err(|e| format!("Settings were reset, but startup registration could not be disabled: {e}"))?;
     app.emit("soundbolt://settings-updated", settings.clone()).map_err(|e| e.to_string())?;
     Ok(settings)
