@@ -403,6 +403,7 @@ export function AudioMixerView({
   onSaveSettings: (next: AppSettings) => Promise<void>;
 }) {
   const outputDevices = audioDevices.filter((device) => device.direction === "output");
+  const inputDevices = audioDevices.filter((device) => device.direction === "input");
   const faders = [
     {
       label: "Master Volume",
@@ -453,10 +454,9 @@ export function AudioMixerView({
           Mixer Buses & Gain Staging
         </h2>
         <p className="mt-0.5 text-xs text-zinc-400">
-          Current playback uses the selected default Windows output. Master,
-          effects, and personal-output gain affect local playback; independent
-          device buses, virtual-microphone routing, and microphone passthrough
-          are not connected in this build.
+          Sound effects can be routed independently to a personal playback device
+          and a compatible virtual-microphone playback endpoint. The mixer runs
+          in the native audio worker, independently of the dashboard.
         </p>
 
         <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -474,6 +474,26 @@ export function AudioMixerView({
               {outputDevices.map((device) => <option key={device.name} value={device.name}>{device.name}</option>)}
             </select>
           </label>
+        </div>
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+          <label className="space-y-1 text-xs text-zinc-300">
+            Microphone input device
+            <select value={settings.microphone.input_device} onChange={(e) => onSaveSettings({ ...settings, microphone: { ...settings.microphone, input_device: e.target.value } })} className="w-full rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-white">
+              {!inputDevices.some((device) => device.name === settings.microphone.input_device) && <option value={settings.microphone.input_device}>{settings.microphone.input_device} (not detected)</option>}
+              {inputDevices.map((device) => <option key={device.name} value={device.name}>{device.name}{device.is_default ? " (Default)" : ""}</option>)}
+            </select>
+          </label>
+          <div className="flex flex-col justify-end gap-2 rounded-lg border border-[#222638] bg-[#0D0E15] p-3">
+            <label className="inline-flex items-center gap-2 text-xs text-zinc-200">
+              <input type="checkbox" checked={settings.microphone.passthrough_enabled} onChange={(e) => onSaveSettings({ ...settings, microphone: { ...settings.microphone, passthrough_enabled: e.target.checked } })} />
+              Mix real microphone into virtual microphone output
+            </label>
+            <p className="text-[10px] text-zinc-500">Requires virtual microphone routing and a compatible virtual playback device.</p>
+          </div>
+        </div>
+        <div className="mt-3 max-w-sm rounded-lg border border-[#222638] bg-[#0D0E15] p-3">
+          <div className="flex items-center justify-between text-xs text-zinc-200"><span>Real microphone level</span><span className="font-mono text-[#FB7185]">{settings.microphone.real_mic_volume}%</span></div>
+          <input type="range" min={0} max={100} value={settings.microphone.real_mic_volume} onChange={(e) => onSaveSettings({ ...settings, microphone: { ...settings.microphone, real_mic_volume: Number(e.target.value) } })} className="sb-slider mt-3 w-full" />
         </div>
         <div className="mt-4 flex flex-wrap gap-5 text-xs text-zinc-300">
           <label className="inline-flex items-center gap-2"><input type="checkbox" checked={settings.audio.route_to_personal} onChange={(e) => onSaveSettings({ ...settings, audio: { ...settings.audio, route_to_personal: e.target.checked } })} /> Route to headphones / speakers</label>
