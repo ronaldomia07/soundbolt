@@ -331,7 +331,11 @@ impl AudioEngine {
                                         for sink in &active.sinks {
                                             let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
                                             let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
-                                            sink.append(source);
+                                            if config.limiter_enabled {
+                                                sink.append(PeakLimiter::new(source));
+                                            } else {
+                                                sink.append(source);
+                                            }
                                         }
                                         return Ok(());
                                     }
