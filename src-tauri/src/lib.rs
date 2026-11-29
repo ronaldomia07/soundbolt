@@ -165,7 +165,7 @@ impl AudioEngine {
                         let callback_buffer = buffer.clone();
                         input_device.build_input_stream(&stream_config, move |data: &[u16], _| {
                             let converted = data.iter().map(|v| (*v as f32 - 32768.0) / 32768.0).collect::<Vec<_>>();
-                            push_microphone_samples(&callback_buffer,&converted,channels,max_samples);
+                            push_microphone_samples(&callback_buffer,&converted,channels,max_samples,gate_enabled,gate_threshold);
                         }, move |e| eprintln!("Soundbolt microphone input: {e}"), None)
                     }
                     format => {
@@ -405,14 +405,14 @@ fn audio_routing_config_from_settings(settings: &Value) -> AudioRoutingConfig {
     let master = settings.pointer("/audio/master_volume").and_then(Value::as_f64).unwrap_or(90.0) / 100.0;
     let effects = settings.pointer("/audio/sound_effects_volume").and_then(Value::as_f64).unwrap_or(85.0) / 100.0;
     let personal = settings.pointer("/audio/personal_output_volume").and_then(Value::as_f64).unwrap_or(85.0) / 100.0;
-    let virtual = settings.pointer("/audio/virtual_mic_volume").and_then(Value::as_f64).unwrap_or(80.0) / 100.0;
+    let virtual_output = settings.pointer("/audio/virtual_mic_volume").and_then(Value::as_f64).unwrap_or(80.0) / 100.0;
     AudioRoutingConfig {
         personal_device: settings.pointer("/audio/personal_output_device").and_then(Value::as_str).unwrap_or("Default Windows Playback Device").to_string(),
         virtual_device: settings.pointer("/audio/virtual_mic_device").and_then(Value::as_str).unwrap_or("CABLE Input (VB-Audio Virtual Cable)").to_string(),
         route_to_personal: settings.pointer("/audio/route_to_personal").and_then(Value::as_bool).unwrap_or(true),
         route_to_virtual: settings.pointer("/audio/route_to_virtual_mic").and_then(Value::as_bool).unwrap_or(false),
         personal_gain: (master * effects * personal).clamp(0.0,1.0) as f32,
-        virtual_gain: (master * effects * virtual).clamp(0.0,1.0) as f32,
+        virtual_gain: (master * effects * virtual_output).clamp(0.0,1.0) as f32,
         microphone_device: settings.pointer("/microphone/input_device").and_then(Value::as_str).unwrap_or("Default Windows Microphone").to_string(),
         microphone_enabled: settings.pointer("/microphone/passthrough_enabled").and_then(Value::as_bool).unwrap_or(false),
         microphone_gain: settings.pointer("/microphone/real_mic_volume").and_then(Value::as_f64).unwrap_or(95.0).clamp(0.0,100.0) as f32 / 100.0,
