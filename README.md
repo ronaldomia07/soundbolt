@@ -12,6 +12,9 @@ This repository contains the Soundbolt dashboard and the first native desktop-ru
 - Tauri 2 Windows desktop runtime with a SQLite-backed settings, soundboard, sound and game-profile store
 - Local audio import by reference and playback to the default Windows playback device
 - Dedicated audio worker thread, per-sound volume, playback count, Stop All and emergency mute
+- Per-sound keyboard shortcuts with tap, hold, toggle, loop and queue playback modes
+- Shortcut collision checks and cleanup when a sound's key binding changes or the sound is deleted
+- Master, sound-effects and personal-output gain applied to local sound playback
 - System-tray menu (open, stop all, mute, quit) and close-to-tray behavior
 - Default global shortcuts: `Ctrl+Shift+S` (toggle window), `Ctrl+Shift+X` (stop all), `Ctrl+Shift+M` (emergency mute)
 - Game-profile creation/deletion, manual activation and optional process-name detection
@@ -22,10 +25,11 @@ This repository contains the Soundbolt dashboard and the first native desktop-ru
 ### Still not implemented / not verified
 - Dual simultaneous playback buses (headphones + virtual microphone)
 - Real microphone capture, passthrough, mixing, noise gate and limiter
-- Mouse side-button bindings (keyboard hotkeys and tap/hold/toggle/loop/queue modes are implemented on the feature branch; Windows CI verification is pending)
+- Actual virtual-microphone routing (requires a compatible virtual audio endpoint such as VB-CABLE; preference fields alone do not create a device)
+- Mouse side-button bindings (not implemented; keyboard shortcuts are implemented on the feature branch, pending native build verification)
 - Audio output device selection and automatic device reconnection
-- Myinstants, Voicy and 101Soundboards provider adapters
-- Local speech recognition and voice-trigger execution
+- Myinstants, Voicy and 101Soundboards provider adapters (Voicy documents a REST API; provider terms/authorization and import behavior still need to be integrated and verified)
+- Local speech recognition and voice-trigger execution (the UI currently saves preferences only)
 - Full editor support for MP3/OGG/FLAC/M4A, waveform preview, pitch and speed processing
 - Clean-machine installer/portable package validation and release signing
 
