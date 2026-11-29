@@ -193,7 +193,6 @@ impl AudioEngine {
                 }
             }
             let _mic_stream = mic_stream;
-            let _streams = outputs.iter().map(|(stream, _, _, _)| stream).collect::<Vec<_>>();
             let _ = ready_tx.send(Ok(()));
             let mut sinks: HashMap<String, ActivePlayback> = HashMap::new();
             let mut muted = false;
