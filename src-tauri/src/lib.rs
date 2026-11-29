@@ -558,7 +558,7 @@ pub fn run() {
                         }
                     }
                     let _ = app.emit("soundbolt://emergency-mute", *muted);
-                }
+                };
             }
             _ => {}
         }
