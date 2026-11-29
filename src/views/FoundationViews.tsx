@@ -19,6 +19,7 @@ import type {
   SoundItem,
   Soundboard,
   NewGameProfileInput,
+  EditWavInput,
 } from "../types/soundbolt";
 
 export function OnlineLibraryView({
@@ -94,12 +95,20 @@ export function MySoundsView({
   searchQuery,
   onImportLocalFiles,
   onDeleteSound,
+  onEditWav,
 }: {
   sounds: SoundItem[];
   searchQuery: string;
   onImportLocalFiles: () => void;
   onDeleteSound: (id: string) => Promise<void>;
+  onEditWav: (sound: SoundItem, input: Omit<EditWavInput, "source_path">) => Promise<void>;
 }) {
+  const [editing, setEditing] = useState<SoundItem | null>(null);
+  const [trimStart, setTrimStart] = useState("0");
+  const [trimEnd, setTrimEnd] = useState("");
+  const [fadeIn, setFadeIn] = useState("0");
+  const [fadeOut, setFadeOut] = useState("0");
+  const [normalize, setNormalize] = useState(true);
   const q = searchQuery.trim().toLowerCase();
   const filtered = sounds.filter(
     (s) =>
@@ -158,18 +167,33 @@ export function MySoundsView({
                     {s.hotkey ?? "—"}
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => onDeleteSound(s.id)}
-                      className="rounded p-1 text-zinc-500 hover:text-rose-400"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    <div className="inline-flex items-center gap-2">
+                      {s.file_path?.toLowerCase().endsWith(".wav") && <button type="button" onClick={() => { setEditing(s); setTrimStart("0"); setTrimEnd(""); setFadeIn("0"); setFadeOut("0"); setNormalize(true); }} className="rounded border border-[#303449] px-2 py-1 text-[10px] text-zinc-300 hover:border-[#E11D48]">Edit WAV</button>}
+                      <button type="button" onClick={() => onDeleteSound(s.id)} className="rounded p-1 text-zinc-500 hover:text-rose-400">
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-lg space-y-4 rounded-2xl border border-[#303449] bg-[#11131C] p-5 shadow-2xl">
+            <div><h3 className="text-sm font-semibold text-white">Non-destructive WAV Editor</h3><p className="mt-1 text-xs text-zinc-400">Original file stays untouched. Save a separate edited WAV.</p></div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs text-zinc-400">Trim start (ms)<input type="number" min="0" value={trimStart} onChange={e => setTrimStart(e.target.value)} className="mt-1 w-full rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-white" /></label>
+              <label className="text-xs text-zinc-400">Trim end (ms, blank = end)<input type="number" min="1" value={trimEnd} onChange={e => setTrimEnd(e.target.value)} className="mt-1 w-full rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-white" /></label>
+              <label className="text-xs text-zinc-400">Fade in (ms)<input type="number" min="0" value={fadeIn} onChange={e => setFadeIn(e.target.value)} className="mt-1 w-full rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-white" /></label>
+              <label className="text-xs text-zinc-400">Fade out (ms)<input type="number" min="0" value={fadeOut} onChange={e => setFadeOut(e.target.value)} className="mt-1 w-full rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-white" /></label>
+            </div>
+            <label className="flex items-center gap-2 text-xs text-zinc-300"><input type="checkbox" checked={normalize} onChange={e => setNormalize(e.target.checked)} /> Normalize peak volume</label>
+            <p className="text-[10px] text-zinc-500">Supported: 16-bit PCM WAV. MP3, FLAC and M4A editing is not enabled in this first editor.</p>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setEditing(null)} className="rounded-lg border border-[#303449] px-4 py-2 text-xs text-zinc-300">Cancel</button><button type="button" onClick={async () => { await onEditWav(editing, { trim_start_ms: Math.max(0, Number(trimStart)||0), trim_end_ms: trimEnd.trim() ? Math.max(1, Number(trimEnd)) : null, fade_in_ms: Math.max(0, Number(fadeIn)||0), fade_out_ms: Math.max(0, Number(fadeOut)||0), normalize }); setEditing(null); }} className="rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white">Save Edited Copy</button></div>
+          </div>
         </div>
       )}
     </div>

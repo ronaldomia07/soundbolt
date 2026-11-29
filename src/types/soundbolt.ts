@@ -183,6 +183,15 @@ export interface UpdateSoundInput {
   is_favorite?: boolean;
 }
 
+export interface EditWavInput {
+  source_path: string;
+  trim_start_ms: number;
+  trim_end_ms: number | null;
+  fade_in_ms: number;
+  fade_out_ms: number;
+  normalize: boolean;
+}
+
 export interface NewGameProfileInput {
   name: string;
   executable_name: string;

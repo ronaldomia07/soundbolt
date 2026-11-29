@@ -26,3 +26,5 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 
 sysinfo = "0.33"
+
+hound = "3.5"

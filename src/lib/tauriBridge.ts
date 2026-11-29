@@ -1,11 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
   AppRuntimeInfo,
   AppSettings,
   GameProfile,
   NewGameProfileInput,
+  EditWavInput,
   NewLocalSoundInput,
   SoundItem,
   Soundboard,
@@ -296,6 +297,17 @@ export const soundboltApi = {
       return invoke<GameProfile[]>("activate_game_profile", { profileId });
     }
     return [];
+  },
+
+  async editWav(input: EditWavInput): Promise<string | null> {
+    if (!isTauriRuntime()) throw new Error("Audio editing requires the desktop runtime");
+    const destination = await saveDialog({
+      title: "Save edited WAV",
+      defaultPath: "soundbolt-edited.wav",
+      filters: [{ name: "WAV Audio", extensions: ["wav"] }],
+    });
+    if (!destination) return null;
+    return invoke<string>("edit_wav", { input: { ...input, destination_path: destination } });
   },
 
   async playSound(id: string): Promise<void> {

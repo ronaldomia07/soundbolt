@@ -352,6 +352,24 @@ export function App() {
               searchQuery={searchQuery}
               onImportLocalFiles={handleImportLocalFiles}
               onDeleteSound={handleDeleteSound}
+              onEditWav={async (sound, options) => {
+                if (!sound.file_path) return;
+                const output = await soundboltApi.editWav({ source_path: sound.file_path, ...options });
+                if (!output) return;
+                const created = await soundboltApi.addLocalSound({
+                  board_id: sound.board_id,
+                  name: `${sound.name} (edited)`,
+                  category: sound.category,
+                  file_path: output,
+                  hotkey: null,
+                  mouse_button: null,
+                  playback_mode: "tap",
+                  volume: sound.volume,
+                  icon_name: sound.icon_name,
+                });
+                setSounds((prev) => [created, ...prev]);
+                showToast("Edited WAV saved as a new sound");
+              }}
             />
           )}
 

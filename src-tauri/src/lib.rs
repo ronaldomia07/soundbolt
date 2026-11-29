@@ -112,6 +112,17 @@ struct NewLocalSoundInput {
 }
 
 #[derive(Deserialize)]
+struct EditWavInput {
+    source_path: String,
+    destination_path: String,
+    trim_start_ms: u64,
+    trim_end_ms: Option<u64>,
+    fade_in_ms: u64,
+    fade_out_ms: u64,
+    normalize: bool,
+}
+
+#[derive(Deserialize)]
 struct NewGameProfileInput {
     name: String,
     executable_name: String,
@@ -435,6 +446,50 @@ fn delete_game_profile(profile_id: String, state: State<'_, AppState>) -> Result
     Ok(())
 }
 
+
+#[tauri::command]
+fn edit_wav(input: EditWavInput) -> Result<String,String> {
+    let mut reader = hound::WavReader::open(&input.source_path)
+        .map_err(|e| format!("Could not read WAV file: {e}"))?;
+    let spec = reader.spec();
+    if spec.sample_format != hound::SampleFormat::Int || spec.bits_per_sample != 16 {
+        return Err("The first editor version supports 16-bit PCM WAV files. Convert this file to 16-bit WAV and try again.".into());
+    }
+    let samples = reader.samples::<i16>().collect::<Result<Vec<_>,_>>()
+        .map_err(|e| format!("Could not decode WAV samples: {e}"))?;
+    let channels = spec.channels.max(1) as usize;
+    let total_frames = samples.len() / channels;
+    if total_frames == 0 { return Err("This WAV file contains no audio frames.".into()); }
+    let start_frame = ((input.trim_start_ms as u128 * spec.sample_rate as u128) / 1000)
+        .min(total_frames.saturating_sub(1) as u128) as usize;
+    let end_frame = input.trim_end_ms
+        .map(|ms| ((ms as u128 * spec.sample_rate as u128) / 1000).min(total_frames as u128) as usize)
+        .unwrap_or(total_frames)
+        .clamp(start_frame + 1, total_frames);
+    let mut output = samples[start_frame * channels..end_frame * channels].to_vec();
+    let frame_count = output.len() / channels;
+    let fade_in = ((input.fade_in_ms as u128 * spec.sample_rate as u128) / 1000).min(frame_count as u128) as usize;
+    let fade_out = ((input.fade_out_ms as u128 * spec.sample_rate as u128) / 1000).min(frame_count as u128) as usize;
+    let peak = output.iter().map(|s| (*s as i32).abs()).max().unwrap_or(0) as f64;
+    let gain = if input.normalize && peak > 0 { 32767.0 / peak } else { 1.0 };
+    for frame in 0..frame_count {
+        let fade_in_gain = if fade_in > 0 && frame < fade_in { frame as f64 / fade_in as f64 } else { 1.0 };
+        let fade_out_gain = if fade_out > 0 && frame >= frame_count.saturating_sub(fade_out) {
+            (frame_count.saturating_sub(frame)) as f64 / fade_out as f64
+        } else { 1.0 };
+        let factor = gain * fade_in_gain.min(1.0) * fade_out_gain.min(1.0);
+        for channel in 0..channels {
+            let index = frame * channels + channel;
+            output[index] = ((output[index] as f64 * factor).round().clamp(-32768.0,32767.0)) as i16;
+        }
+    }
+    let mut writer = hound::WavWriter::create(&input.destination_path, spec)
+        .map_err(|e| format!("Could not create edited WAV file: {e}"))?;
+    for sample in output { writer.write_sample(sample).map_err(|e| e.to_string())?; }
+    writer.finalize().map_err(|e| format!("Could not finalize edited WAV file: {e}"))?;
+    Ok(input.destination_path)
+}
+
 fn start_game_detection(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut system = System::new();
@@ -539,7 +594,7 @@ pub fn run() {
       .invoke_handler(tauri::generate_handler![
         get_runtime_info,get_settings,update_settings,reset_settings,export_settings_json,import_settings_json,
         set_emergency_mute,hide_to_tray,quit_app,get_soundboards,create_soundboard,get_sounds,add_local_sound,
-        update_sound,delete_sound,play_sound,stop_all_sounds,get_game_profiles,activate_game_profile,create_game_profile,delete_game_profile
+        update_sound,delete_sound,play_sound,stop_all_sounds,get_game_profiles,activate_game_profile,create_game_profile,delete_game_profile,edit_wav
       ])
       .run(tauri::generate_context!())
       .expect("error while running Soundbolt");
