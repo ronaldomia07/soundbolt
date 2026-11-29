@@ -1057,7 +1057,7 @@ fn remove_silence_with_padding(samples: &[i16], channels: usize, threshold: f64,
     compacted
 }
 
-fn fade_out_gain(frame: usize, frame_count: usize, fade_out_frames: usize) -> f64 {
+fn calculate_fade_out_gain(frame: usize, frame_count: usize, fade_out_frames: usize) -> f64 {
     if fade_out_frames == 0 || frame < frame_count.saturating_sub(fade_out_frames) {
         return 1.0;
     }
@@ -1128,7 +1128,7 @@ fn edit_wav(input: EditWavInput) -> Result<String,String> {
     let user_gain = 10f64.powf(input.gain_db.clamp(-24.0,12.0) / 20.0);
     for frame in 0..frame_count {
         let fade_in_gain = if fade_in > 0 && frame < fade_in { frame as f64 / fade_in as f64 } else { 1.0 };
-        let fade_out_gain = fade_out_gain(frame, frame_count, fade_out);
+        let fade_out_gain = calculate_fade_out_gain(frame, frame_count, fade_out);
         let factor = normalize_gain * user_gain * fade_in_gain.min(1.0) * fade_out_gain.min(1.0);
         for channel in 0..channels {
             let index = frame * channels + channel;
@@ -1160,7 +1160,7 @@ fn select_game_profile(
 
 #[cfg(test)]
 mod audio_editor_tests {
-    use super::{fade_out_gain, remove_silence_with_padding};
+    use super::{calculate_fade_out_gain, remove_silence_with_padding};
 
     #[test]
     fn silence_removal_keeps_stereo_frames_together() {
@@ -1184,14 +1184,14 @@ mod audio_editor_tests {
 
     #[test]
     fn fade_out_reaches_zero_on_last_frame() {
-        assert_eq!(fade_out_gain(9, 10, 4), 0.0);
-        assert_eq!(fade_out_gain(6, 10, 4), 1.0);
-        assert_eq!(fade_out_gain(7, 10, 4), 2.0 / 3.0);
+        assert_eq!(calculate_fade_out_gain(9, 10, 4), 0.0);
+        assert_eq!(calculate_fade_out_gain(6, 10, 4), 1.0);
+        assert_eq!(calculate_fade_out_gain(7, 10, 4), 2.0 / 3.0);
     }
 
     #[test]
     fn one_frame_fade_out_mutes_the_last_frame() {
-        assert_eq!(fade_out_gain(9, 10, 1), 0.0);
+        assert_eq!(calculate_fade_out_gain(9, 10, 1), 0.0);
     }
 }
 
