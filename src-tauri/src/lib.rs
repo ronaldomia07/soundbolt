@@ -1019,7 +1019,7 @@ fn select_game_profile(
 ) -> String {
     profiles.iter()
         .find(|(id, executable)| {
-            id != fallback
+            id.as_str() != fallback
                 && !executable.trim().is_empty()
                 && !executable.eq_ignore_ascii_case("explorer.exe")
                 && running.contains(&executable.to_ascii_lowercase())
