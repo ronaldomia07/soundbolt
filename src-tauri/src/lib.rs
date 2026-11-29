@@ -219,6 +219,15 @@ fn default_settings() -> Value {
 
 fn now() -> String { Utc::now().to_rfc3339() }
 
+fn sound_output_gain(db: &Connection, sound_volume: f64) -> f32 {
+    let raw = db.query_row("SELECT json FROM settings WHERE id=1", [], |r| r.get::<_,String>(0)).unwrap_or_default();
+    let settings: Value = serde_json::from_str(&raw).unwrap_or_default();
+    let master = settings.pointer("/audio/master_volume").and_then(Value::as_f64).unwrap_or(100.0) / 100.0;
+    let effects = settings.pointer("/audio/sound_effects_volume").and_then(Value::as_f64).unwrap_or(100.0) / 100.0;
+    let personal = settings.pointer("/audio/personal_output_volume").and_then(Value::as_f64).unwrap_or(100.0) / 100.0;
+    (sound_volume * master * effects * personal).clamp(0.0, 1.5) as f32
+}
+
 fn init_database(path: &PathBuf) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|e| e.to_string())?;
     conn.execute_batch("
@@ -426,13 +435,14 @@ fn delete_sound(id:String,state:State<'_,AppState>,app:tauri::AppHandle) -> Resu
 
 #[tauri::command]
 fn play_sound(id:String,state:State<'_,AppState>) -> Result<(),String> {
-    let (path,volume):(String,f64)={let db=state.db.lock().map_err(|e|e.to_string())?;
-      db.query_row("SELECT file_path,volume FROM sounds WHERE id=?1",params![id],|r|Ok((r.get::<_,Option<String>>(0)?.unwrap_or_default(),r.get(1)?))).map_err(|e|e.to_string())?};
+    let (path,gain):(String,f32)={let db=state.db.lock().map_err(|e|e.to_string())?;
+      let (path,volume):(String,f64)=db.query_row("SELECT file_path,volume FROM sounds WHERE id=?1",params![id],|r|Ok((r.get::<_,Option<String>>(0)?.unwrap_or_default(),r.get(1)?))).map_err(|e|e.to_string())?;
+      (path,sound_output_gain(&db,volume))};
     if path.is_empty(){return Err("This sound has no local audio file.".into());}
     let mut guard=state.audio.lock().map_err(|e|e.to_string())?;
     if guard.is_none(){*guard=Some(AudioEngine::new()?);}
     let engine=guard.as_mut().unwrap();
-    engine.play(id.clone(),PathBuf::from(path),volume as f32)?;
+    engine.play(id.clone(),PathBuf::from(path),gain)?;
     let db=state.db.lock().map_err(|e|e.to_string())?;
     db.execute("UPDATE sounds SET play_count=play_count+1 WHERE id=?1",params![id]).map_err(|e|e.to_string())?;
     Ok(())
@@ -533,16 +543,16 @@ fn trigger_sound_shortcut(app: &tauri::AppHandle, shortcut: &str, pressed: bool)
         let matched = rows
             .filter_map(Result::ok)
             .find(|row| normalize_shortcut(&row.4) == normalize_shortcut(shortcut));
-        matched
+        matched.map(|(id,path,volume,mode,hotkey)| (id,path,sound_output_gain(&db,volume),mode,hotkey))
     };
-    let Some((id, path, volume, mode, _)) = sound else { return; };
+    let Some((id, path, gain, mode, _)) = sound else { return; };
     if path.is_empty() { return; }
     let mut audio = match state.audio.lock() { Ok(audio) => audio, Err(_) => return };
     if audio.is_none() {
         match AudioEngine::new() { Ok(engine) => *audio = Some(engine), Err(error) => { eprintln!("Soundbolt audio: {error}"); return; } }
     }
     if let Some(engine) = audio.as_mut() {
-        if let Err(error) = engine.trigger(id.clone(), PathBuf::from(path), volume as f32, mode.clone(), pressed) {
+        if let Err(error) = engine.trigger(id.clone(), PathBuf::from(path), gain, mode.clone(), pressed) {
             if pressed { eprintln!("Soundbolt shortcut playback: {error}"); }
         } else if pressed {
             if let Ok(db) = state.db.lock() {
