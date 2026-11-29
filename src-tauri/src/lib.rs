@@ -458,6 +458,13 @@ fn play_sound(id:String,state:State<'_,AppState>) -> Result<(),String> {
 }
 
 #[tauri::command]
+fn stop_sound(id:String,state:State<'_,AppState>) -> Result<(),String> {
+    let mut audio=state.audio.lock().map_err(|e|e.to_string())?;
+    if let Some(engine)=audio.as_mut(){engine.stop_one(id);}
+    Ok(())
+}
+
+#[tauri::command]
 fn stop_all_sounds(state:State<'_,AppState>,app:tauri::AppHandle) -> Result<(),String> {
     if let Ok(mut audio)=state.audio.lock(){if let Some(engine)=audio.as_mut(){engine.stop_all();}}
     app.emit("soundbolt://stop-all",()).ok();
@@ -475,7 +482,15 @@ fn get_game_profiles(state:State<'_,AppState>) -> Result<Vec<Value>,String> {
 #[tauri::command]
 fn activate_game_profile(profile_id:String,state:State<'_,AppState>) -> Result<Vec<Value>,String> {
     let db=state.db.lock().map_err(|e|e.to_string())?;
-    db.execute("UPDATE game_profiles SET is_active=CASE WHEN id=?1 THEN 1 ELSE 0 END",params![profile_id]).map_err(|e|e.to_string())?;
+    let board_id: String = db.query_row("SELECT board_id FROM game_profiles WHERE id=?1",params![profile_id],|r|r.get(0))
+        .map_err(|e| format!("Game profile not found: {e}"))?;
+    let tx = db.unchecked_transaction().map_err(|e|e.to_string())?;
+    tx.execute("UPDATE game_profiles SET is_active=CASE WHEN id=?1 THEN 1 ELSE 0 END",params![profile_id]).map_err(|e|e.to_string())?;
+    let mut settings: Value = tx.query_row("SELECT json FROM settings WHERE id=1",[],|r|r.get::<_,String>(0))
+        .map_err(|e|e.to_string()).and_then(|raw|serde_json::from_str(&raw).map_err(|e|e.to_string()))?;
+    settings["general"]["active_board_id"] = Value::String(board_id);
+    tx.execute("UPDATE settings SET json=?1 WHERE id=1",params![settings.to_string()]).map_err(|e|e.to_string())?;
+    tx.commit().map_err(|e|e.to_string())?;
     drop(db);
     get_game_profiles(state)
 }
@@ -539,10 +554,13 @@ fn trigger_sound_shortcut(app: &tauri::AppHandle, shortcut: &str, pressed: bool)
     let state = app.state::<AppState>();
     let sound = {
         let db = match state.db.lock() { Ok(db) => db, Err(_) => return };
-        let mut stmt = match db.prepare("SELECT id,file_path,volume,playback_mode,hotkey FROM sounds WHERE hotkey IS NOT NULL") {
+        let active_board: String = match db.query_row("SELECT json_extract(json,'$.general.active_board_id') FROM settings WHERE id=1",[],|r|r.get(0)) {
+            Ok(id) => id, Err(_) => return
+        };
+        let mut stmt = match db.prepare("SELECT id,file_path,volume,playback_mode,hotkey FROM sounds WHERE hotkey IS NOT NULL AND board_id=?1") {
             Ok(stmt) => stmt, Err(_) => return
         };
-        let rows = match stmt.query_map([], |r| Ok((
+        let rows = match stmt.query_map(params![active_board], |r| Ok((
             r.get::<_,String>(0)?,
             r.get::<_,Option<String>>(1)?.unwrap_or_default(),
             r.get::<_,f64>(2)?,
@@ -693,10 +711,24 @@ fn start_game_detection(app: tauri::AppHandle) {
                     .map(|(id, _)| id.clone())
                     .unwrap_or(fallback);
                 let db = match state.db.lock() { Ok(db) => db, Err(_) => { std::thread::sleep(Duration::from_millis(interval)); continue; } };
-                let current: Option<String> = db.query_row("SELECT id FROM game_profiles WHERE is_active=1 LIMIT 1", [], |r| r.get(0)).ok();
-                if current.as_deref() != Some(target.as_str()) {
-                    let changed = db.execute("UPDATE game_profiles SET is_active=CASE WHEN id=?1 THEN 1 ELSE 0 END", params![target]).unwrap_or(0);
-                    if changed > 0 { let _ = app.emit("soundbolt://game-profile-changed", target); }
+                let current: Option<(String,String)> = db.query_row(
+                    "SELECT p.id,p.board_id FROM game_profiles p WHERE p.is_active=1 LIMIT 1", [], |r| Ok((r.get(0)?,r.get(1)?))
+                ).ok();
+                let next_board = profiles.iter().find(|(id,_)| id == &target).map(|_| {
+                    db.query_row("SELECT board_id FROM game_profiles WHERE id=?1",params![target],|r|r.get::<_,String>(0)).ok()
+                }).flatten();
+                if current.as_ref().map(|v|v.0.as_str()) != Some(target.as_str()) {
+                    if let Some(board_id) = next_board {
+                        let tx = match db.unchecked_transaction() { Ok(tx) => tx, Err(_) => { std::thread::sleep(Duration::from_millis(interval)); continue; } };
+                        let changed = tx.execute("UPDATE game_profiles SET is_active=CASE WHEN id=?1 THEN 1 ELSE 0 END", params![target]).unwrap_or(0);
+                        if changed > 0 {
+                            let mut settings: Value = tx.query_row("SELECT json FROM settings WHERE id=1",[],|r|r.get::<_,String>(0))
+                                .ok().and_then(|raw|serde_json::from_str(&raw).ok()).unwrap_or_default();
+                            settings["general"]["active_board_id"] = Value::String(board_id);
+                            let _ = tx.execute("UPDATE settings SET json=?1 WHERE id=1",params![settings.to_string()]);
+                            if tx.commit().is_ok() { let _ = app.emit("soundbolt://game-profile-changed", target); }
+                        }
+                    }
                 }
             }
             std::thread::sleep(Duration::from_millis(interval));
@@ -775,7 +807,7 @@ pub fn run() {
       .invoke_handler(tauri::generate_handler![
         get_runtime_info,get_settings,update_settings,reset_settings,export_settings_json,import_settings_json,
         set_emergency_mute,hide_to_tray,quit_app,get_soundboards,create_soundboard,get_sounds,add_local_sound,
-        update_sound,delete_sound,play_sound,stop_all_sounds,get_game_profiles,activate_game_profile,create_game_profile,delete_game_profile,edit_wav
+        update_sound,delete_sound,play_sound,stop_sound,stop_all_sounds,get_game_profiles,activate_game_profile,create_game_profile,delete_game_profile,edit_wav
       ])
       .run(tauri::generate_context!())
       .expect("error while running Soundbolt");
