@@ -54,11 +54,13 @@ function ToggleRow({
   description,
   checked,
   onChange,
+  disabled = false,
 }: {
   label: string;
   description: string;
   checked: boolean;
   onChange: (val: boolean) => void;
+  disabled?: boolean;
 }) {
   return (
     <div className="flex items-center justify-between gap-4 rounded-xl border border-[#202333] bg-[#0D0E15] px-4 py-3">
@@ -70,8 +72,9 @@ function ToggleRow({
         type="button"
         role="switch"
         aria-checked={checked}
+        disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
           checked ? "bg-[#E11D48]" : "bg-[#25293B]"
         }`}
       >
@@ -379,7 +382,8 @@ export function SettingsView({
             />
             <ToggleRow
               label="Output Peak Limiter"
-              description="Prevent clipping and distortion when layering simultaneous sounds."
+              description="Not implemented yet — the current mixer does not apply a master limiter."
+              disabled
               checked={draft.audio.limiter_enabled}
               onChange={(val) =>
                 commit({
@@ -390,7 +394,8 @@ export function SettingsView({
             />
             <ToggleRow
               label="Auto-Reconnect Disconnected Devices"
-              description="Recover automatically when USB headsets or virtual devices reset."
+              description="Not implemented yet — reconnect the selected device or restart audio manually."
+              disabled
               checked={draft.audio.auto_reconnect_devices}
               onChange={(val) =>
                 commit({
@@ -477,7 +482,8 @@ export function SettingsView({
             />
             <ToggleRow
               label="Monitor Own Microphone"
-              description="Route your real mic back into your personal headphones."
+              description="Not implemented yet — microphone passthrough currently feeds the virtual output only."
+              disabled
               checked={draft.microphone.monitor_self}
               onChange={(val) =>
                 commit({
@@ -583,7 +589,8 @@ export function SettingsView({
           <div className="space-y-3">
             <ToggleRow
               label="Enable Local Voice Activation"
-              description="Disabled by default. Runs offline speech recognition without affecting mic passthrough."
+              description="Offline speech recognition is not included in this build yet."
+              disabled
               checked={draft.voice_triggers.enabled}
               onChange={(val) =>
                 commit({
@@ -594,7 +601,8 @@ export function SettingsView({
             />
             <ToggleRow
               label="Push-to-Listen Mode"
-              description="Only analyze wake phrases while a listen key is held."
+              description="Unavailable until local speech recognition is implemented."
+              disabled
               checked={draft.voice_triggers.push_to_listen}
               onChange={(val) =>
                 commit({
@@ -646,7 +654,8 @@ export function SettingsView({
           <div className="space-y-3">
             <ToggleRow
               label="Myinstants Provider"
-              description="Enable Myinstants search and discovery (Milestone 4 adapter)."
+              description="Provider adapter and authorization are not configured in this build."
+              disabled
               checked={draft.online_libraries.myinstants_enabled}
               onChange={(val) =>
                 commit({
@@ -660,7 +669,8 @@ export function SettingsView({
             />
             <ToggleRow
               label="Voicy Provider"
-              description="Enable Voicy search and discovery (Milestone 4 adapter)."
+              description="Provider adapter and API authorization are not configured in this build."
+              disabled
               checked={draft.online_libraries.voicy_enabled}
               onChange={(val) =>
                 commit({
@@ -674,7 +684,8 @@ export function SettingsView({
             />
             <ToggleRow
               label="101Soundboards Provider"
-              description="Enable 101Soundboards search and discovery (Milestone 4 adapter)."
+              description="A supported public search/download adapter is not configured in this build."
+              disabled
               checked={draft.online_libraries.soundboards101_enabled}
               onChange={(val) =>
                 commit({
@@ -688,7 +699,8 @@ export function SettingsView({
             />
             <ToggleRow
               label="Cache Streamed Sounds Locally"
-              description="Store permitted streamed audio in cache for instant repeat playback."
+              description="Unavailable until an online sound provider is integrated."
+              disabled
               checked={draft.online_libraries.cache_streamed_sounds}
               onChange={(val) =>
                 commit({
