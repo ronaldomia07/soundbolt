@@ -8,7 +8,7 @@ use std::{
     fs::{self, File},
     io::BufReader,
     path::PathBuf,
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc, Mutex, atomic::{AtomicBool, Ordering}},
 };
 use tauri::{Emitter, Manager, State};
 use tauri::menu::{Menu, MenuItem};
@@ -187,6 +187,7 @@ struct AudioEngine {
     sender: mpsc::Sender<AudioCommand>,
     config: AudioRoutingConfig,
     initially_muted: bool,
+    recovery_requested: Arc<AtomicBool>,
 }
 
 impl AudioEngine {
@@ -195,6 +196,8 @@ impl AudioEngine {
         let (sender, receiver) = mpsc::channel::<AudioCommand>();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
         let engine_config = config.clone();
+        let recovery_requested = Arc::new(AtomicBool::new(false));
+        let worker_recovery_requested = recovery_requested.clone();
         std::thread::Builder::new().name("soundbolt-audio".into()).spawn(move || {
             let host = cpal::default_host();
             let mut outputs: Vec<(OutputStream, rodio::OutputStreamHandle, f32, bool)> = Vec::new();
@@ -282,19 +285,31 @@ impl AudioEngine {
                 let input_stream = match supported.sample_format() {
                     cpal::SampleFormat::F32 => {
                         let callback_buffer = buffer.clone();
-                        input_device.build_input_stream(&stream_config, move |data: &[f32], _| push_microphone_samples(&callback_buffer,data,channels,max_samples,gate_enabled,gate_threshold), move |e| eprintln!("Soundbolt microphone input: {e}"), None)
+                        let error_flag = worker_recovery_requested.clone();
+                        input_device.build_input_stream(&stream_config, move |data: &[f32], _| push_microphone_samples(&callback_buffer,data,channels,max_samples,gate_enabled,gate_threshold), move |e| {
+                            eprintln!("Soundbolt microphone input: {e}");
+                            error_flag.store(true, Ordering::Release);
+                        }, None)
                     }
                     cpal::SampleFormat::I16 => {
                         let callback_buffer = buffer.clone();
+                        let error_flag = worker_recovery_requested.clone();
                         input_device.build_input_stream(&stream_config, move |data: &[i16], _| {
                             push_microphone_samples_converted(&callback_buffer,data,channels,max_samples,gate_enabled,gate_threshold,|value| value as f32 / 32768.0);
-                        }, move |e| eprintln!("Soundbolt microphone input: {e}"), None)
+                        }, move |e| {
+                            eprintln!("Soundbolt microphone input: {e}");
+                            error_flag.store(true, Ordering::Release);
+                        }, None)
                     }
                     cpal::SampleFormat::U16 => {
                         let callback_buffer = buffer.clone();
+                        let error_flag = worker_recovery_requested.clone();
                         input_device.build_input_stream(&stream_config, move |data: &[u16], _| {
                             push_microphone_samples_converted(&callback_buffer,data,channels,max_samples,gate_enabled,gate_threshold,|value| (value as f32 - 32768.0) / 32768.0);
-                        }, move |e| eprintln!("Soundbolt microphone input: {e}"), None)
+                        }, move |e| {
+                            eprintln!("Soundbolt microphone input: {e}");
+                            error_flag.store(true, Ordering::Release);
+                        }, None)
                     }
                     format => {
                         let _ = ready_tx.send(Err(format!("Unsupported microphone sample format: {format:?}")));
@@ -445,7 +460,11 @@ impl AudioEngine {
             }
         }).map_err(|e| format!("Could not start audio worker: {e}"))?;
         ready_rx.recv().map_err(|e| format!("Audio worker stopped during startup: {e}"))??;
-        Ok(Self { sender, config: engine_config, initially_muted })
+        Ok(Self { sender, config: engine_config, initially_muted, recovery_requested })
+    }
+
+    fn take_recovery_request(&self) -> bool {
+        self.recovery_requested.swap(false, Ordering::AcqRel)
     }
 
     fn reconnect(&mut self) -> Result<(), String> {
@@ -1418,6 +1437,38 @@ mod profile_detection_tests {
     }
 }
 
+fn start_audio_recovery(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let mut last_attempt = std::time::Instant::now() - Duration::from_secs(5);
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let state = app.state::<AppState>();
+            let config = state.db.lock().ok().map(|db| audio_routing_config(&db));
+            let Some(config) = config else { continue; };
+            if !config.auto_reconnect || !config.route_to_virtual || !config.microphone_enabled {
+                continue;
+            }
+            let requested = match state.audio.lock() {
+                Ok(audio) => match audio.as_ref() {
+                    Some(engine) => engine.take_recovery_request(),
+                    None => last_attempt.elapsed() >= Duration::from_secs(3),
+                },
+                Err(_) => false,
+            };
+            if !requested { continue; }
+            last_attempt = std::time::Instant::now();
+            let muted = state.emergency_muted.lock().map(|value| *value).unwrap_or(false);
+            if let Ok(mut audio) = state.audio.lock() {
+                *audio = None;
+                match AudioEngine::new(config, muted) {
+                    Ok(engine) => *audio = Some(engine),
+                    Err(error) => eprintln!("Soundbolt audio device recovery: {error}"),
+                }
+            }
+        }
+    });
+}
+
 fn start_game_detection(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut system = System::new();
@@ -1537,6 +1588,7 @@ pub fn run() {
         build_tray(app)?;
         register_default_shortcuts(app);
         start_mouse_listener(app.handle().clone());
+        start_audio_recovery(app.handle().clone());
         let initial_settings = get_settings(app.state::<AppState>()).unwrap_or_default();
         if initial_settings.pointer("/general/launch_on_startup").and_then(Value::as_bool).unwrap_or(false) {
             let _ = app.autolaunch().enable();
