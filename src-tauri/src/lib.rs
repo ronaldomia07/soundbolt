@@ -1036,8 +1036,13 @@ fn start_game_detection(app: tauri::AppHandle) {
                 let running: HashSet<String> = system.processes().values()
                     .map(|p| p.name().to_string_lossy().to_ascii_lowercase())
                     .collect();
+                // The fallback profile represents the desktop state, not a game process.
+                // Its default executable (explorer.exe) is almost always running, so matching it
+                // here would prevent real game profiles from ever being selected.
                 let target = profiles.iter()
-                    .find(|(_, exe)| running.contains(&exe.to_ascii_lowercase()))
+                    .find(|(id, exe)| id != &fallback
+                        && !exe.trim().is_empty()
+                        && running.contains(&exe.to_ascii_lowercase()))
                     .map(|(id, _)| id.clone())
                     .unwrap_or(fallback);
                 let db = match state.db.lock() { Ok(db) => db, Err(_) => { std::thread::sleep(Duration::from_millis(interval)); continue; } };
