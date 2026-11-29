@@ -33,6 +33,7 @@ struct AudioRoutingConfig {
     microphone_gain: f32,
     noise_gate_enabled: bool,
     noise_gate_threshold: f32,
+    latency_ms: u32,
 }
 
 struct MicrophoneSource {
@@ -146,7 +147,10 @@ impl AudioEngine {
                 let channels = supported.channels() as usize;
                 let stream_config: cpal::StreamConfig = supported.clone().into();
                 let buffer = Arc::new(Mutex::new(VecDeque::<f32>::with_capacity(sample_rate as usize / 5)));
-                let max_samples = sample_rate as usize / 5;
+                // Keep the capture queue close to the configured latency target.
+                // A small floor prevents callback jitter from causing constant underruns.
+                let max_samples = ((sample_rate as u64 * config.latency_ms as u64) / 1000)
+                    .max(256) as usize;
                 let gate_enabled = config.noise_gate_enabled;
                 let gate_threshold = config.noise_gate_threshold;
                 let input_stream = match supported.sample_format() {
@@ -418,6 +422,7 @@ fn audio_routing_config_from_settings(settings: &Value) -> AudioRoutingConfig {
         microphone_gain: settings.pointer("/microphone/real_mic_volume").and_then(Value::as_f64).unwrap_or(95.0).clamp(0.0,100.0) as f32 / 100.0,
         noise_gate_enabled: settings.pointer("/microphone/noise_gate_enabled").and_then(Value::as_bool).unwrap_or(false),
         noise_gate_threshold: 10f32.powf(settings.pointer("/microphone/noise_gate_threshold_db").and_then(Value::as_f64).unwrap_or(-48.0) as f32 / 20.0),
+        latency_ms: settings.pointer("/audio/latency_ms").and_then(Value::as_u64).unwrap_or(30).clamp(10,200) as u32,
     }
 }
 
@@ -544,6 +549,7 @@ fn update_settings(settings: Value, state: State<'_, AppState>, app: tauri::AppH
         || old_config.microphone_device != new_config.microphone_device
         || old_config.microphone_enabled != new_config.microphone_enabled
         || old_config.noise_gate_enabled != new_config.noise_gate_enabled
+        || old_config.latency_ms != new_config.latency_ms
         || (old_config.noise_gate_threshold - new_config.noise_gate_threshold).abs() > f32::EPSILON;
     let initially_muted = state.emergency_muted.lock().map(|value|*value).unwrap_or(false);
     if let Ok(mut audio) = state.audio.lock() {
