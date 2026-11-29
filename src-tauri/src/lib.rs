@@ -21,7 +21,6 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 #[derive(Clone, PartialEq)]
-#[derive(Clone)]
 struct AudioRoutingConfig {
     personal_device: String,
     virtual_device: String,
