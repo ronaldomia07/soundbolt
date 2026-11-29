@@ -585,12 +585,14 @@ fn update_settings(settings: Value, state: State<'_, AppState>, app: tauri::AppH
 }
 
 #[tauri::command]
-fn reset_settings(state: State<'_, AppState>) -> Result<Value,String> {
+fn reset_settings(state: State<'_, AppState>, app: tauri::AppHandle) -> Result<Value,String> {
     let settings=default_settings();
     let db=state.db.lock().map_err(|e|e.to_string())?;
     db.execute("UPDATE settings SET json=?1 WHERE id=1",params![settings.to_string()]).map_err(|e|e.to_string())?;
     drop(db);
     if let Ok(mut audio) = state.audio.lock() { *audio = None; }
+    app.autolaunch().disable().map_err(|e| format!("Settings were reset, but startup registration could not be disabled: {e}"))?;
+    app.emit("soundbolt://settings-updated", settings.clone()).map_err(|e| e.to_string())?;
     Ok(settings)
 }
 
