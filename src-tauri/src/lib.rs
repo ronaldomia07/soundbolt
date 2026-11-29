@@ -348,6 +348,10 @@ struct EditWavInput {
     fade_in_ms: u64,
     fade_out_ms: u64,
     normalize: bool,
+    speed_ratio: f64,
+    gain_db: f64,
+    remove_silence: bool,
+    silence_threshold_db: f64,
 }
 
 #[derive(Deserialize)]
@@ -926,17 +930,52 @@ fn edit_wav(input: EditWavInput) -> Result<String,String> {
         .unwrap_or(total_frames)
         .clamp(start_frame + 1, total_frames);
     let mut output = samples[start_frame * channels..end_frame * channels].to_vec();
+    if input.remove_silence {
+        let threshold = 32767.0 * 10f64.powf(input.silence_threshold_db.clamp(-80.0,-10.0) / 20.0);
+        let mut compacted = Vec::with_capacity(output.len());
+        for frame in output.chunks_exact(channels) {
+            let peak = frame.iter().map(|sample| (*sample as i32).abs()).max().unwrap_or(0) as f64;
+            if peak > threshold { compacted.extend_from_slice(frame); }
+        }
+        output = compacted;
+        if output.is_empty() { return Err("Silence removal would leave no audio. Lower the silence threshold.".into()); }
+    }
+
+    // Linked speed/pitch adjustment using linear resampling. This intentionally
+    // changes duration and pitch together; independent pitch shifting needs a
+    // dedicated time-stretch DSP implementation.
+    let source_frames = output.len() / channels;
+    let speed = input.speed_ratio.clamp(0.5,2.0);
+    if (speed - 1.0).abs() > f64::EPSILON && source_frames > 1 {
+        let target_frames = ((source_frames as f64 / speed).ceil() as usize).max(1);
+        let source = output;
+        let mut resampled = Vec::with_capacity(target_frames * channels);
+        for frame in 0..target_frames {
+            let position = (frame as f64 * speed).min((source_frames - 1) as f64);
+            let left = position.floor() as usize;
+            let right = (left + 1).min(source_frames - 1);
+            let fraction = position - left as f64;
+            for channel in 0..channels {
+                let a = source[left * channels + channel] as f64;
+                let b = source[right * channels + channel] as f64;
+                resampled.push((a + (b - a) * fraction).round().clamp(-32768.0,32767.0) as i16);
+            }
+        }
+        output = resampled;
+    }
+
     let frame_count = output.len() / channels;
     let fade_in = ((input.fade_in_ms as u128 * spec.sample_rate as u128) / 1000).min(frame_count as u128) as usize;
     let fade_out = ((input.fade_out_ms as u128 * spec.sample_rate as u128) / 1000).min(frame_count as u128) as usize;
     let peak = output.iter().map(|s| (*s as i32).abs()).max().unwrap_or(0) as f64;
-    let gain = if input.normalize && peak > 0.0 { 32767.0 / peak } else { 1.0 };
+    let normalize_gain = if input.normalize && peak > 0.0 { 32767.0 / peak } else { 1.0 };
+    let user_gain = 10f64.powf(input.gain_db.clamp(-24.0,12.0) / 20.0);
     for frame in 0..frame_count {
         let fade_in_gain = if fade_in > 0 && frame < fade_in { frame as f64 / fade_in as f64 } else { 1.0 };
         let fade_out_gain = if fade_out > 0 && frame >= frame_count.saturating_sub(fade_out) {
             (frame_count.saturating_sub(frame)) as f64 / fade_out as f64
         } else { 1.0 };
-        let factor = gain * fade_in_gain.min(1.0) * fade_out_gain.min(1.0);
+        let factor = normalize_gain * user_gain * fade_in_gain.min(1.0) * fade_out_gain.min(1.0);
         for channel in 0..channels {
             let index = frame * channels + channel;
             output[index] = ((output[index] as f64 * factor).round().clamp(-32768.0,32767.0)) as i16;
