@@ -1435,6 +1435,28 @@ mod profile_detection_tests {
     }
 }
 
+fn audio_output_device_available(name: &str) -> bool {
+    use cpal::traits::HostTrait;
+    let host = cpal::default_host();
+    if name.is_empty() || name == "Default Windows Playback Device" {
+        return host.default_output_device().is_some();
+    }
+    host.output_devices().map(|devices| {
+        devices.into_iter().any(|device| device.name().ok().as_deref() == Some(name))
+    }).unwrap_or(false)
+}
+
+fn audio_input_device_available(name: &str) -> bool {
+    use cpal::traits::HostTrait;
+    let host = cpal::default_host();
+    if name.is_empty() || name == "Default Windows Microphone" {
+        return host.default_input_device().is_some();
+    }
+    host.input_devices().map(|devices| {
+        devices.into_iter().any(|device| device.name().ok().as_deref() == Some(name))
+    }).unwrap_or(false)
+}
+
 fn start_audio_recovery(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut last_attempt = std::time::Instant::now();
@@ -1443,9 +1465,22 @@ fn start_audio_recovery(app: tauri::AppHandle) {
             let state = app.state::<AppState>();
             let config = state.db.lock().ok().map(|db| audio_routing_config(&db));
             let Some(config) = config else { continue; };
-            if !config.auto_reconnect || !config.route_to_virtual || !config.microphone_enabled {
+            if !config.auto_reconnect || (!config.route_to_personal && !config.route_to_virtual) {
                 continue;
             }
+
+            // Drop stale streams while a selected endpoint is absent. Rebuild as
+            // soon as Windows enumerates the endpoint again.
+            let outputs_ready = (!config.route_to_personal || audio_output_device_available(&config.personal_device))
+                && (!config.route_to_virtual || audio_output_device_available(&config.virtual_device));
+            let input_ready = !config.route_to_virtual || !config.microphone_enabled
+                || audio_input_device_available(&config.microphone_device);
+            if !outputs_ready || !input_ready {
+                if let Ok(mut audio) = state.audio.lock() { *audio = None; }
+                last_attempt = std::time::Instant::now();
+                continue;
+            }
+
             let requested = match state.audio.lock() {
                 Ok(audio) => match audio.as_ref() {
                     Some(engine) => engine.take_recovery_request(),
