@@ -1,5 +1,5 @@
 use chrono::Utc;
-use rodio::{Decoder, OutputStream, Sink};
+use rodio::{Decoder, OutputStream, Sink, Source};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -22,6 +22,8 @@ use std::time::Duration;
 
 enum AudioCommand {
     Play { id: String, path: PathBuf, volume: f32, reply: mpsc::SyncSender<Result<(), String>> },
+    Trigger { id: String, path: PathBuf, volume: f32, mode: String, pressed: bool, reply: mpsc::SyncSender<Result<(), String>> },
+    StopOne(String),
     StopAll,
     SetMuted(bool),
 }
@@ -61,6 +63,45 @@ impl AudioEngine {
                         };
                         let _ = reply.send(result);
                     }
+                    AudioCommand::Trigger { id, path, volume, mode, pressed, reply } => {
+                        let result = (|| {
+                            if mode == "hold" && !pressed {
+                                if let Some(sink) = sinks.remove(&id) { sink.stop(); }
+                                return Ok(());
+                            }
+                            if !pressed { return Ok(()); }
+                            if muted { return Err("Emergency mute is active".to_string()); }
+
+                            if mode == "toggle" {
+                                if let Some(sink) = sinks.get(&id) {
+                                    if sink.is_paused() { sink.play(); } else { sink.pause(); }
+                                    return Ok(());
+                                }
+                            }
+                            if mode == "queue" {
+                                if let Some(sink) = sinks.get(&id) {
+                                    let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
+                                    let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
+                                    sink.append(source);
+                                    return Ok(());
+                                }
+                            }
+
+                            let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
+                            let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
+                            let sink = Sink::try_new(&handle).map_err(|e| format!("Audio playback failed: {e}"))?;
+                            sink.set_volume(volume.clamp(0.0, 1.5));
+                            if mode == "loop" { sink.append(source.repeat_infinite()); }
+                            else { sink.append(source); }
+                            if let Some(old) = sinks.remove(&id) { old.stop(); }
+                            sinks.insert(id, sink);
+                            Ok(())
+                        })();
+                        let _ = reply.send(result);
+                    }
+                    AudioCommand::StopOne(id) => {
+                        if let Some(sink) = sinks.remove(&id) { sink.stop(); }
+                    }
                     AudioCommand::StopAll => {
                         for (_, sink) in sinks.drain() { sink.stop(); }
                     }
@@ -80,6 +121,17 @@ impl AudioEngine {
         self.sender.send(AudioCommand::Play { id, path, volume, reply: reply_tx })
             .map_err(|e| format!("Audio worker unavailable: {e}"))?;
         reply_rx.recv().map_err(|e| format!("Audio worker did not return playback status: {e}"))?
+    }
+
+    fn trigger(&self, id: String, path: PathBuf, volume: f32, mode: String, pressed: bool) -> Result<(), String> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.sender.send(AudioCommand::Trigger { id, path, volume, mode, pressed, reply: reply_tx })
+            .map_err(|e| format!("Audio worker unavailable: {e}"))?;
+        reply_rx.recv().map_err(|e| format!("Audio worker did not return trigger status: {e}"))?
+    }
+
+    fn stop_one(&self, id: String) {
+        let _ = self.sender.send(AudioCommand::StopOne(id));
     }
 
     fn stop_all(&self) {
@@ -420,12 +472,67 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+fn normalize_shortcut(value: &str) -> String {
+    value.to_ascii_lowercase().replace(' ', "")
+}
+
+fn trigger_sound_shortcut(app: &tauri::AppHandle, shortcut: &str, pressed: bool) {
+    let state = app.state::<AppState>();
+    let sound = {
+        let db = match state.db.lock() { Ok(db) => db, Err(_) => return };
+        let mut stmt = match db.prepare("SELECT id,file_path,volume,playback_mode,hotkey FROM sounds WHERE hotkey IS NOT NULL") {
+            Ok(stmt) => stmt, Err(_) => return
+        };
+        let rows = match stmt.query_map([], |r| Ok((
+            r.get::<_,String>(0)?,
+            r.get::<_,Option<String>>(1)?.unwrap_or_default(),
+            r.get::<_,f64>(2)?,
+            r.get::<_,String>(3)?,
+            r.get::<_,String>(4)?
+        ))) { Ok(rows) => rows, Err(_) => return };
+        rows.filter_map(Result::ok).find(|row| normalize_shortcut(&row.4) == normalize_shortcut(shortcut))
+    };
+    let Some((id, path, volume, mode, _)) = sound else { return; };
+    if path.is_empty() { return; }
+    let mut audio = match state.audio.lock() { Ok(audio) => audio, Err(_) => return };
+    if audio.is_none() {
+        match AudioEngine::new() { Ok(engine) => *audio = Some(engine), Err(error) => { eprintln!("Soundbolt audio: {error}"); return; } }
+    }
+    if let Some(engine) = audio.as_mut() {
+        if let Err(error) = engine.trigger(id.clone(), PathBuf::from(path), volume as f32, mode.clone(), pressed) {
+            if pressed { eprintln!("Soundbolt shortcut playback: {error}"); }
+        } else if pressed {
+            if let Ok(db) = state.db.lock() {
+                let _ = db.execute("UPDATE sounds SET play_count=play_count+1 WHERE id=?1", params![id]);
+            }
+        }
+    }
+}
+
+fn register_sound_shortcuts(app: &tauri::App) {
+    let state = app.state::<AppState>();
+    let shortcuts = {
+        let db = match state.db.lock() { Ok(db) => db, Err(_) => return };
+        let mut stmt = match db.prepare("SELECT DISTINCT hotkey FROM sounds WHERE hotkey IS NOT NULL AND trim(hotkey) <> ''") {
+            Ok(stmt) => stmt, Err(_) => return
+        };
+        let rows = match stmt.query_map([], |r| r.get::<_,String>(0)) { Ok(rows) => rows, Err(_) => return };
+        rows.filter_map(Result::ok).collect::<Vec<_>>()
+    };
+    for shortcut in shortcuts {
+        if let Err(error) = app.global_shortcut().register(shortcut.as_str()) {
+            eprintln!("Soundbolt: could not register sound shortcut {shortcut}: {error}");
+        }
+    }
+}
+
 fn register_default_shortcuts(app: &tauri::App) {
     for shortcut in ["CTRL+SHIFT+S", "CTRL+SHIFT+X", "CTRL+SHIFT+M"] {
         if let Err(error) = app.global_shortcut().register(shortcut) {
             eprintln!("Soundbolt: could not register {shortcut}: {error}");
         }
     }
+    register_sound_shortcuts(app);
 }
 
 
@@ -540,21 +647,21 @@ pub fn run() {
       .plugin(tauri_plugin_dialog::init())
       .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
       .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, shortcut, event| {
-        if event.state() != ShortcutState::Pressed { return; }
+        let pressed = event.state() == ShortcutState::Pressed;
         let key = shortcut.to_string().to_ascii_lowercase().replace(' ', "");
         match key.as_str() {
-            "ctrl+shift+s" => {
+            "ctrl+shift+s" if pressed => {
                 if let Some(window) = app.get_webview_window("main") {
                     if window.is_visible().unwrap_or(false) { let _ = window.hide(); }
                     else { let _ = window.show(); let _ = window.set_focus(); }
                 }
             }
-            "ctrl+shift+x" => {
+            "ctrl+shift+x" if pressed => {
                 let state = app.state::<AppState>();
                 stop_audio_state(&state);
                 let _ = app.emit("soundbolt://stop-all", ());
             }
-            "ctrl+shift+m" => {
+            "ctrl+shift+m" if pressed => {
                 let state = app.state::<AppState>();
                 if let Ok(mut muted) = state.emergency_muted.lock() {
                     *muted = !*muted;
@@ -566,7 +673,7 @@ pub fn run() {
                     let _ = app.emit("soundbolt://emergency-mute", *muted);
                 };
             }
-            _ => {}
+            _ => trigger_sound_shortcut(app, &key, pressed),
         }
       }).build())
       .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| { if let Some(w)=app.get_webview_window("main"){let _=w.show();let _=w.set_focus();} }))
