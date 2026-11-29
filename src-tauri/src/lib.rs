@@ -20,7 +20,7 @@ use sysinfo::{ProcessesToUpdate, System};
 use std::collections::HashSet;
 use std::time::Duration;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct AudioRoutingConfig {
     personal_device: String,
     virtual_device: String,
@@ -62,12 +62,15 @@ fn push_microphone_samples(buffer: &Arc<Mutex<VecDeque<f32>>>, samples: &[f32], 
     }
 }
 
+struct ActivePlayback { sinks: Vec<Sink>, sound_volume: f32 }
+
 enum AudioCommand {
     Play { id: String, path: PathBuf, volume: f32, reply: mpsc::SyncSender<Result<(), String>> },
     Trigger { id: String, path: PathBuf, volume: f32, mode: String, pressed: bool, reply: mpsc::SyncSender<Result<(), String>> },
     StopOne(String),
     StopAll,
     SetMuted(bool),
+    UpdateGains { personal_gain: f32, virtual_gain: f32, microphone_gain: f32 },
 }
 
 struct AudioEngine {
@@ -193,7 +196,7 @@ impl AudioEngine {
             let _mic_sink = mic_sink;
             let _streams = outputs.iter().map(|(stream, _, _, _)| stream).collect::<Vec<_>>();
             let _ = ready_tx.send(Ok(()));
-            let mut sinks: HashMap<String, Vec<Sink>> = HashMap::new();
+            let mut sinks: HashMap<String, ActivePlayback> = HashMap::new();
             let mut muted = false;
 
             while let Ok(command) = receiver.recv() {
@@ -213,8 +216,8 @@ impl AudioEngine {
                                     next_sinks.push(sink);
                                 }
                                 if next_sinks.is_empty() { return Err("No audio output is active.".into()); }
-                                if let Some(old) = sinks.remove(&id) { for sink in old { sink.stop(); } }
-                                sinks.insert(id, next_sinks);
+                                if let Some(old) = sinks.remove(&id) { for sink in old.sinks { sink.stop(); } }
+                                sinks.insert(id, ActivePlayback { sinks: next_sinks, sound_volume: volume });
                                 Ok(())
                             })()
                         };
@@ -223,7 +226,7 @@ impl AudioEngine {
                     AudioCommand::Trigger { id, path, volume, mode, pressed, reply } => {
                         let result = (|| {
                             if mode == "hold" && !pressed {
-                                if let Some(active) = sinks.remove(&id) { for sink in active { sink.stop(); } }
+                                if let Some(active) = sinks.remove(&id) { for sink in active.sinks { sink.stop(); } }
                                 return Ok(());
                             }
                             if !pressed { return Ok(()); }
@@ -231,17 +234,17 @@ impl AudioEngine {
 
                             if mode == "toggle" {
                                 if let Some(active) = sinks.get(&id) {
-                                    if active.first().map(|s| !s.empty()).unwrap_or(false) {
-                                        let should_play = active.first().map(|s| s.is_paused()).unwrap_or(false);
-                                        for sink in active { if should_play { sink.play(); } else { sink.pause(); } }
+                                    if active.sinks.first().map(|s| !s.empty()).unwrap_or(false) {
+                                        let should_play = active.sinks.first().map(|s| s.is_paused()).unwrap_or(false);
+                                        for sink in &active.sinks { if should_play { sink.play(); } else { sink.pause(); } }
                                         return Ok(());
                                     }
                                 }
                             }
                             if mode == "queue" {
                                 if let Some(active) = sinks.get(&id) {
-                                    if active.first().map(|s| !s.empty()).unwrap_or(false) {
-                                        for sink in active {
+                                    if active.sinks.first().map(|s| !s.empty()).unwrap_or(false) {
+                                        for sink in &active.sinks {
                                             let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
                                             let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
                                             sink.append(source);
@@ -261,21 +264,32 @@ impl AudioEngine {
                                 else { sink.append(source); }
                                 next_sinks.push(sink);
                             }
-                            if let Some(old) = sinks.remove(&id) { for sink in old { sink.stop(); } }
-                            sinks.insert(id, next_sinks);
+                            if let Some(old) = sinks.remove(&id) { for sink in old.sinks { sink.stop(); } }
+                            sinks.insert(id, ActivePlayback { sinks: next_sinks, sound_volume: volume });
                             Ok(())
                         })();
                         let _ = reply.send(result);
                     }
                     AudioCommand::StopOne(id) => {
-                        if let Some(active) = sinks.remove(&id) { for sink in active { sink.stop(); } }
+                        if let Some(active) = sinks.remove(&id) { for sink in active.sinks { sink.stop(); } }
                     }
                     AudioCommand::StopAll => {
-                        for (_, active) in sinks.drain() { for sink in active { sink.stop(); } }
+                        for (_, active) in sinks.drain() { for sink in active.sinks { sink.stop(); } }
                     }
                     AudioCommand::SetMuted(value) => {
                         muted = value;
-                        if muted { for (_, active) in sinks.drain() { for sink in active { sink.stop(); } } }
+                        if muted { for (_, active) in sinks.drain() { for sink in active.sinks { sink.stop(); } } }
+                    }
+                    AudioCommand::UpdateGains { personal_gain, virtual_gain, microphone_gain } => {
+                        for (_, _, gain, is_virtual) in &mut outputs {
+                            *gain = if *is_virtual { virtual_gain } else { personal_gain };
+                        }
+                        for active in sinks.values_mut() {
+                            for (sink, (_, _, gain, _)) in active.sinks.iter().zip(outputs.iter()) {
+                                sink.set_volume((active.sound_volume * *gain).clamp(0.0,1.0));
+                            }
+                        }
+                        if let Some(sink) = mic_sink.as_ref() { sink.set_volume(microphone_gain.clamp(0.0,1.0)); }
                     }
                 }
             }
@@ -301,6 +315,9 @@ impl AudioEngine {
     fn stop_one(&self, id: String) { let _ = self.sender.send(AudioCommand::StopOne(id)); }
     fn stop_all(&self) { let _ = self.sender.send(AudioCommand::StopAll); }
     fn set_muted(&self, muted: bool) { let _ = self.sender.send(AudioCommand::SetMuted(muted)); }
+    fn update_gains(&self, personal_gain: f32, virtual_gain: f32, microphone_gain: f32) {
+        let _ = self.sender.send(AudioCommand::UpdateGains { personal_gain, virtual_gain, microphone_gain });
+    }
 }
 
 struct AppState {
