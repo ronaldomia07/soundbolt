@@ -107,6 +107,10 @@ export function MySoundsView({
   const [fadeIn, setFadeIn] = useState("0");
   const [fadeOut, setFadeOut] = useState("0");
   const [normalize, setNormalize] = useState(true);
+  const [speedRatio, setSpeedRatio] = useState("1");
+  const [gainDb, setGainDb] = useState("0");
+  const [removeSilence, setRemoveSilence] = useState(false);
+  const [silenceThreshold, setSilenceThreshold] = useState("-50");
   const q = searchQuery.trim().toLowerCase();
   const filtered = sounds.filter(
     (s) =>
@@ -188,9 +192,15 @@ export function MySoundsView({
               <label className="text-xs text-zinc-400">Fade in (ms)<input type="number" min="0" value={fadeIn} onChange={e => setFadeIn(e.target.value)} className="mt-1 w-full rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-white" /></label>
               <label className="text-xs text-zinc-400">Fade out (ms)<input type="number" min="0" value={fadeOut} onChange={e => setFadeOut(e.target.value)} className="mt-1 w-full rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-white" /></label>
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs text-zinc-400">Speed / pitch (linked, 0.5–2.0x)<input type="number" min="0.5" max="2" step="0.05" value={speedRatio} onChange={e => setSpeedRatio(e.target.value)} className="mt-1 w-full rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-white" /></label>
+              <label className="text-xs text-zinc-400">Gain (dB)<input type="number" min="-24" max="12" step="1" value={gainDb} onChange={e => setGainDb(e.target.value)} className="mt-1 w-full rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-white" /></label>
+            </div>
+            <label className="flex items-center gap-2 text-xs text-zinc-300"><input type="checkbox" checked={removeSilence} onChange={e => setRemoveSilence(e.target.checked)} /> Remove silent frames</label>
+            {removeSilence && <label className="text-xs text-zinc-400">Silence threshold (dB)<input type="number" min="-80" max="-10" value={silenceThreshold} onChange={e => setSilenceThreshold(e.target.value)} className="mt-1 w-full rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-white" /></label>}
             <label className="flex items-center gap-2 text-xs text-zinc-300"><input type="checkbox" checked={normalize} onChange={e => setNormalize(e.target.checked)} /> Normalize peak volume</label>
-            <p className="text-[10px] text-zinc-500">Supported: 16-bit PCM WAV. MP3, FLAC and M4A editing is not enabled in this first editor.</p>
-            <div className="flex justify-end gap-2"><button type="button" onClick={() => setEditing(null)} className="rounded-lg border border-[#303449] px-4 py-2 text-xs text-zinc-300">Cancel</button><button type="button" onClick={async () => { await onEditWav(editing, { trim_start_ms: Math.max(0, Number(trimStart)||0), trim_end_ms: trimEnd.trim() ? Math.max(1, Number(trimEnd)) : null, fade_in_ms: Math.max(0, Number(fadeIn)||0), fade_out_ms: Math.max(0, Number(fadeOut)||0), normalize }); setEditing(null); }} className="rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white">Save Edited Copy</button></div>
+            <p className="text-[10px] text-zinc-500">Supported: 16-bit PCM WAV. Speed and pitch are linked in this lightweight editor; independent pitch shifting and non-WAV editing are not available yet.</p>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setEditing(null)} className="rounded-lg border border-[#303449] px-4 py-2 text-xs text-zinc-300">Cancel</button><button type="button" onClick={async () => { await onEditWav(editing, { trim_start_ms: Math.max(0, Number(trimStart)||0), trim_end_ms: trimEnd.trim() ? Math.max(1, Number(trimEnd)) : null, fade_in_ms: Math.max(0, Number(fadeIn)||0), fade_out_ms: Math.max(0, Number(fadeOut)||0), normalize, speed_ratio: Math.min(2,Math.max(0.5,Number(speedRatio)||1)), gain_db: Math.min(12,Math.max(-24,Number(gainDb)||0)), remove_silence: removeSilence, silence_threshold_db: Math.min(-10,Math.max(-80,Number(silenceThreshold)||-50)) }); setEditing(null); }} className="rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white">Save Edited Copy</button></div>
           </div>
         </div>
       )}
