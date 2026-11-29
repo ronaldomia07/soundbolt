@@ -567,7 +567,7 @@ fn trigger_sound_shortcut(app: &tauri::AppHandle, shortcut: &str, pressed: bool)
         let active_board: String = match db.query_row("SELECT json_extract(json,'$.general.active_board_id') FROM settings WHERE id=1",[],|r|r.get(0)) {
             Ok(id) => id, Err(_) => return
         };
-        let mut stmt = match db.prepare("SELECT id,file_path,volume,playback_mode,hotkey FROM sounds WHERE hotkey IS NOT NULL AND board_id=?1") {
+        let mut stmt = match db.prepare("SELECT id,file_path,volume,playback_mode,hotkey,mouse_button FROM sounds WHERE board_id=?1 AND (hotkey IS NOT NULL OR mouse_button IS NOT NULL)") {
             Ok(stmt) => stmt, Err(_) => return
         };
         let rows = match stmt.query_map(params![active_board], |r| Ok((
@@ -575,14 +575,16 @@ fn trigger_sound_shortcut(app: &tauri::AppHandle, shortcut: &str, pressed: bool)
             r.get::<_,Option<String>>(1)?.unwrap_or_default(),
             r.get::<_,f64>(2)?,
             r.get::<_,String>(3)?,
-            r.get::<_,String>(4)?
+            r.get::<_,Option<String>>(4)?,
+            r.get::<_,Option<String>>(5)?
         ))) { Ok(rows) => rows, Err(_) => return };
         let matched = rows
             .filter_map(Result::ok)
-            .find(|row| normalize_shortcut(&row.4) == normalize_shortcut(shortcut));
-        matched.map(|(id,path,volume,mode,hotkey)| (id,path,sound_output_gain(&db,volume),mode,hotkey))
+            .find(|row| row.4.as_deref().map(normalize_shortcut).as_deref() == Some(normalize_shortcut(shortcut).as_str())
+                || row.5.as_deref().map(normalize_shortcut).as_deref() == Some(normalize_shortcut(shortcut).as_str()));
+        matched.map(|(id,path,volume,mode,_,_)| (id,path,sound_output_gain(&db,volume),mode))
     };
-    let Some((id, path, gain, mode, _)) = sound else { return; };
+    let Some((id, path, gain, mode)) = sound else { return; };
     if path.is_empty() { return; }
     let mut audio = match state.audio.lock() { Ok(audio) => audio, Err(_) => return };
     if audio.is_none() {
@@ -598,6 +600,36 @@ fn trigger_sound_shortcut(app: &tauri::AppHandle, shortcut: &str, pressed: bool)
         }
     }
 }
+
+#[cfg(target_os = "windows")]
+fn start_mouse_listener(app: tauri::AppHandle) {
+    std::thread::Builder::new().name("soundbolt-mouse-hook".into()).spawn(move || {
+        use rdev::{listen, Button, EventType};
+        let callback_app = app.clone();
+        if let Err(error) = listen(move |event| {
+            let state = callback_app.state::<AppState>();
+            let enabled = state.db.lock().ok().and_then(|db| {
+                db.query_row("SELECT json_extract(json,'$.hotkeys.enable_mouse_buttons') FROM settings WHERE id=1",[],|r|r.get::<_,bool>(0)).ok()
+            }).unwrap_or(false);
+            if !enabled { return; }
+            let (name, pressed) = match event.event_type {
+                EventType::ButtonPress(Button::Middle) => ("Middle Click", true),
+                EventType::ButtonRelease(Button::Middle) => ("Middle Click", false),
+                EventType::ButtonPress(Button::Unknown(1)) => ("Mouse 4", true),
+                EventType::ButtonRelease(Button::Unknown(1)) => ("Mouse 4", false),
+                EventType::ButtonPress(Button::Unknown(2)) => ("Mouse 5", true),
+                EventType::ButtonRelease(Button::Unknown(2)) => ("Mouse 5", false),
+                _ => return,
+            };
+            trigger_sound_shortcut(&callback_app, name, pressed);
+        }) {
+            eprintln!("Soundbolt mouse listener stopped: {error:?}");
+        }
+    }).ok();
+}
+
+#[cfg(not(target_os = "windows"))]
+fn start_mouse_listener(_app: tauri::AppHandle) {}
 
 fn register_sound_shortcuts(app: &tauri::App) {
     let state = app.state::<AppState>();
@@ -789,6 +821,7 @@ pub fn run() {
         app.manage(AppState{db:Mutex::new(db),audio:Mutex::new(None),data_dir,emergency_muted:Mutex::new(false),portable});
         build_tray(app)?;
         register_default_shortcuts(app);
+        start_mouse_listener(app.handle().clone());
         let initial_settings = get_settings(app.state::<AppState>()).unwrap_or_default();
         if initial_settings.pointer("/general/launch_on_startup").and_then(Value::as_bool).unwrap_or(false) {
             let _ = app.autolaunch().enable();
