@@ -339,6 +339,14 @@ export function App() {
                   showToast(err instanceof Error ? err.message : "Could not play sound");
                 }
               }}
+              onStopSound={async (id) => {
+                try {
+                  await soundboltApi.stopSound(id);
+                  showToast("Sound stopped");
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : "Could not stop sound");
+                }
+              }}
             />
           )}
 
