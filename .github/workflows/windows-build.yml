@@ -1,13 +1,10 @@
 name: Windows desktop build
 
 on:
-  push:
-    branches:
-      - main
-      - feature/native-runtime-foundation
   pull_request:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
