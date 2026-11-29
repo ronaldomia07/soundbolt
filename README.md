@@ -32,7 +32,7 @@ Soundbolt is a Windows-first soundboard desktop application built with Tauri 2, 
 - Local speech recognition and voice-trigger execution
 - Independent pitch shifting (the WAV editor's speed/pitch control is linked)
 - Full editor processing for MP3, OGG, FLAC and M4A, waveform editing and preview
-- A post-mix master limiter and continuous output-stream hot-plug detection; auto-reconnect retries playback after output/worker failures and rebuilds microphone passthrough after capture-stream errors
+- A post-mix master limiter and recovery from silent driver failures; auto-reconnect polls selected device availability, rebuilds streams after endpoints reappear, and retries playback after worker/output failures
 - Clean-machine audio-device, microphone, installer and portable-package testing
 - Release signing and a published GitHub Release
 

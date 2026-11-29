@@ -438,7 +438,7 @@ export function SettingsView({
             />
             <ToggleRow
               label="Auto-Reconnect Disconnected Devices"
-              description="Retries playback after output startup failures and automatically rebuilds microphone passthrough after input-stream errors. Some driver disconnects may only be detected on the next playback attempt."
+              description="Monitors selected output and microphone devices, drops stale streams, and rebuilds audio when endpoints reappear. Playback failures also trigger a one-time engine restart."
               checked={draft.audio.auto_reconnect_devices}
               onChange={(val) =>
                 commit({
