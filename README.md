@@ -19,10 +19,12 @@ Soundbolt is a Windows-first soundboard desktop application built with Tauri 2, 
 - Master, effects, personal-output, virtual-output and microphone gain controls
 - Stop one sound, Stop All, emergency mute and tray actions
 - System tray, close-to-tray, single-instance behavior and startup settings
-- Manual and process-name game-profile switching; active board selection is stored in the native database
+- Manual and process-name game-profile switching with a desktop fallback that ignores the always-running Windows shell process
+- Per-game personal-output and virtual-microphone routing preferences, applied when a profile changes
 - 16-bit PCM WAV editing: trim, fades, peak normalization, gain adjustment, silence-frame removal and linked speed/pitch resampling
 - Settings import/export and portable data-directory support
 - Windows CI pipeline for executable, NSIS/MSI installers and portable ZIP packaging
+- Native Rust unit tests for game-process matching and fallback selection
 
 ### Still not implemented or not verified
 - Online library adapters for Myinstants, Voicy and 101Soundboards. Voicy requires an API key from its provider; no authorized adapter is connected yet. Myinstants and 101Soundboards integrations still need a supported, terms-compliant provider interface.
