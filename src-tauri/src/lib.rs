@@ -629,6 +629,13 @@ fn add_local_sound(input:NewLocalSoundInput,state:State<'_,AppState>,app:tauri::
     if !file.is_file() { return Err("The selected audio file no longer exists.".into()); }
     let label=file.extension().and_then(|x|x.to_str()).unwrap_or("Audio").to_uppercase();
     let db=state.db.lock().map_err(|e|e.to_string())?;
+    if let Some(button) = input.mouse_button.as_deref().filter(|value| !value.trim().is_empty()) {
+        let duplicate: i64 = db.query_row(
+            "SELECT COUNT(*) FROM sounds WHERE board_id=?1 AND lower(trim(mouse_button))=lower(trim(?2))",
+            params![input.board_id,button], |r| r.get(0)
+        ).map_err(|e| e.to_string())?;
+        if duplicate > 0 { return Err(format!("{button} is already assigned on this soundboard.")); }
+    }
     if let Some(hotkey) = input.hotkey.as_deref().filter(|value| !value.trim().is_empty()) {
         let duplicate: i64 = db.query_row(
             "SELECT COUNT(*) FROM sounds WHERE board_id=?1 AND lower(trim(hotkey))=lower(trim(?2))",
@@ -642,13 +649,6 @@ fn add_local_sound(input:NewLocalSoundInput,state:State<'_,AppState>,app:tauri::
         if registered_elsewhere == 0 {
             app.global_shortcut().register(hotkey).map_err(|e| format!("Could not register sound shortcut {hotkey}: {e}"))?;
         }
-    }
-    if let Some(button) = input.mouse_button.as_deref().filter(|value| !value.trim().is_empty()) {
-        let duplicate: i64 = db.query_row(
-            "SELECT COUNT(*) FROM sounds WHERE board_id=?1 AND lower(trim(mouse_button))=lower(trim(?2))",
-            params![input.board_id,button], |r| r.get(0)
-        ).map_err(|e| e.to_string())?;
-        if duplicate > 0 { return Err(format!("{button} is already assigned on this soundboard.")); }
     }
     db.execute("INSERT INTO sounds(id,board_id,name,category,source_type,source_label,file_path,volume,hotkey,mouse_button,playback_mode,icon_name,created_at) VALUES(?1,?2,?3,?4,'local',?5,?6,?7,?8,?9,?10,?11,?12)",
       params![id,input.board_id,input.name,input.category,label,input.file_path,input.volume,input.hotkey,input.mouse_button,input.playback_mode,input.icon_name,created]).map_err(|e|e.to_string())?;
