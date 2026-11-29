@@ -259,7 +259,16 @@ impl AudioEngine {
                     match Sink::try_new(handle) {
                         Ok(sink) => {
                             sink.set_volume(if initially_muted { 0.0 } else { config.microphone_gain.clamp(0.0,1.0) });
-                            sink.append(MicrophoneSource { buffer, local_buffer: VecDeque::with_capacity(256), sample_rate });
+                            let microphone_source = MicrophoneSource {
+                                buffer,
+                                local_buffer: VecDeque::with_capacity(256),
+                                sample_rate,
+                            };
+                            if config.limiter_enabled {
+                                sink.append(PeakLimiter::new(microphone_source));
+                            } else {
+                                sink.append(microphone_source);
+                            }
                             mic_sink = Some(sink);
                             mic_stream = Some(input_stream);
                         }
