@@ -115,28 +115,65 @@ export function SettingsView({
 
   async function commit(next: AppSettings, msg = "Settings saved to SQLite.") {
     setDraft(next);
-    await onSaveSettings(next);
-    setStatusBanner(msg);
+    setStatusBanner(null);
+    try {
+      await onSaveSettings(next);
+      setStatusBanner(msg);
+    } catch (error) {
+      setStatusBanner(
+        `Could not save settings: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   async function handleExportClick() {
-    const json = await onExportSettings();
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "soundbolt-settings-backup.json";
-    a.click();
-    URL.revokeObjectURL(url);
-    setStatusBanner("Exported settings backup JSON.");
+    setStatusBanner(null);
+    try {
+      const json = await onExportSettings();
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "soundbolt-settings-backup.json";
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatusBanner("Exported settings backup JSON.");
+    } catch (error) {
+      setStatusBanner(
+        `Could not export settings: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   async function handleImportApply() {
-    if (!importJsonText.trim()) return;
-    await onImportSettings(importJsonText);
-    setShowImportBox(false);
-    setImportJsonText("");
-    setStatusBanner("Imported settings backup successfully.");
+    if (!importJsonText.trim()) {
+      setStatusBanner("Paste a settings backup before importing.");
+      return;
+    }
+    setStatusBanner(null);
+    try {
+      await onImportSettings(importJsonText);
+      setShowImportBox(false);
+      setImportJsonText("");
+      setStatusBanner("Imported settings backup successfully.");
+    } catch (error) {
+      setStatusBanner(
+        `Could not import settings: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  async function handleResetClick() {
+    setStatusBanner(null);
+    try {
+      await onResetSettings();
+      setDraft(settings);
+      setStatusBanner("Settings reset to defaults.");
+    } catch (error) {
+      setStatusBanner(
+        `Could not reset settings: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   return (
@@ -199,7 +236,7 @@ export function SettingsView({
             </button>
             <button
               type="button"
-              onClick={onResetSettings}
+              onClick={handleResetClick}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#272B3D] bg-[#161925] px-3 text-xs font-medium text-zinc-300 hover:border-rose-500/60 hover:text-rose-300"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -209,7 +246,15 @@ export function SettingsView({
         </div>
 
         {statusBanner && (
-          <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-300">
+          <div
+            role="status"
+            aria-live="polite"
+            className={`rounded-lg border px-3.5 py-2 text-xs ${
+              statusBanner.startsWith("Could not") || statusBanner.startsWith("Paste")
+                ? "border-rose-500/35 bg-rose-500/10 text-rose-300"
+                : "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+            }`}
+          >
             {statusBanner}
           </div>
         )}
