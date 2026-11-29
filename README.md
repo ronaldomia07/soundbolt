@@ -6,43 +6,43 @@ Soundbolt is a Windows-first soundboard desktop application built with Tauri 2, 
 
 ## Current implementation status
 
-This repository contains the Soundbolt dashboard and the first native desktop-runtime foundation.
+### Implemented in the native feature branch
+- Tauri 2 desktop runtime with SQLite-backed settings, soundboards, sounds and game profiles
+- Local playback through Rodio/Symphonia with a dedicated native audio worker
+- Independent personal playback and virtual-microphone playback buses, each with device selection and separate gain
+- CPAL playback and microphone device enumeration
+- Real microphone capture and passthrough into the virtual output bus, with configurable input gain and a basic noise gate
+- Virtual-microphone output through a user-installed compatible playback endpoint (for example, VB-CABLE Input)
+- Per-sound keyboard shortcuts with tap, hold, toggle, loop and queue modes
+- Windows mouse side-button and middle-click triggers (Mouse 4/5 and Middle Click)
+- Shortcut collision checks, profile-scoped trigger lookup and cleanup when bindings are changed or deleted
+- Master, effects, personal-output, virtual-output and microphone gain controls
+- Stop one sound, Stop All, emergency mute and tray actions
+- System tray, close-to-tray, single-instance behavior and startup settings
+- Manual and process-name game-profile switching; active board selection is stored in the native database
+- 16-bit PCM WAV editing: trim, fades, peak normalization, gain adjustment, silence-frame removal and linked speed/pitch resampling
+- Settings import/export and portable data-directory support
+- Windows CI pipeline for executable, NSIS/MSI installers and portable ZIP packaging
 
-### Implemented in the current feature branch
-- Tauri 2 Windows desktop runtime with a SQLite-backed settings, soundboard, sound and game-profile store
-- Local audio import by reference and playback to the default Windows playback device
-- Dedicated audio worker thread, per-sound volume, playback count, Stop All and emergency mute
-- Per-sound keyboard shortcuts with tap, hold, toggle, loop and queue playback modes
-- Shortcut collision checks and cleanup when a sound's key binding changes or the sound is deleted
-- Master, sound-effects and personal-output gain applied to local sound playback
-- System-tray menu (open, stop all, mute, quit) and close-to-tray behavior
-- Default global shortcuts: `Ctrl+Shift+S` (toggle window), `Ctrl+Shift+X` (stop all), `Ctrl+Shift+M` (emergency mute)
-- Game-profile creation/deletion, manual activation and optional process-name detection
-- Non-destructive WAV editor for 16-bit PCM WAV: trim, fade in/out and peak normalization
-- Settings import/export, installed/portable data-directory selection
-- Windows CI workflow for frontend, native executable, NSIS/MSI installer and portable ZIP build verification
+### Still not implemented or not verified
+- Online library adapters for Myinstants, Voicy and 101Soundboards. Voicy requires an API key from its provider; no authorized adapter is connected yet. Myinstants and 101Soundboards integrations still need a supported, terms-compliant provider interface.
+- Local speech recognition and voice-trigger execution
+- Independent pitch shifting (the WAV editor's speed/pitch control is linked)
+- Full editor processing for MP3, OGG, FLAC and M4A, waveform editing and preview
+- A true post-mix master limiter and automatic recovery when an audio device is unplugged
+- Clean-machine audio-device, microphone, installer and portable-package testing
+- Release signing and a published GitHub Release
 
-### Still not implemented / not verified
-- Dual simultaneous playback buses (headphones + virtual microphone)
-- Real microphone capture, passthrough, mixing, noise gate and limiter
-- Actual virtual-microphone routing (requires a compatible virtual audio endpoint such as VB-CABLE; preference fields alone do not create a device)
-- Mouse side-button bindings (not implemented; keyboard shortcuts are implemented on the feature branch, pending native build verification)
-- Audio output device selection and automatic device reconnection
-- Myinstants, Voicy and 101Soundboards provider adapters (Voicy documents a REST API; provider terms/authorization and import behavior still need to be integrated and verified)
-- Local speech recognition and voice-trigger execution (the UI currently saves preferences only)
-- Full editor support for MP3/OGG/FLAC/M4A, waveform preview, pitch and speed processing
-- Clean-machine installer/portable package validation and release signing
-
-A screen, saved setting, or control is not proof that a service is active. The items above distinguish implemented behavior from the remaining roadmap. The native Windows build and installer/portable packaging must pass CI before this branch is considered release-verified.
+A configured device name is not proof that the device is installed. Virtual-microphone routing requires a compatible virtual audio driver installed separately; Soundbolt does not install or create that driver. The Windows CI build must pass on the latest commit, and audio behavior must be tested on a real Windows machine before this branch can be called release-ready.
 
 ## Requirements
 
 - Windows 10 or Windows 11
-- Node.js LTS
-- pnpm
+- Node.js LTS and pnpm
 - Rust stable toolchain
 - Microsoft Edge WebView2 Runtime
 - Windows build tools required by the selected Rust target
+- Optional: VB-CABLE or another compatible virtual audio device for virtual-microphone routing
 
 ## Development
 
@@ -65,16 +65,7 @@ pnpm build:installer
 pnpm build:portable
 ```
 
-Build scripts and Rust target requirements may need adjustment for the toolchain installed on your PC.
-
-## Audio format note
-
-The bundled decoder supports common formats through Symphonia. Actual support depends on the decoder feature set and source file encoding. Soundbolt currently plays to the default system output; virtual-microphone routing is not part of this milestone.
-
-## Data locations
-
-- Installed mode: Tauri application data directory.
-- Portable mode: a `data` folder next to the executable when `soundbolt.portable` or `--portable` is present.
+The portable build stores app data in a `data` folder beside the executable when `soundbolt.portable` or `--portable` is present.
 
 ## Project principles
 
@@ -82,4 +73,4 @@ The bundled decoder supports common formats through Symphonia. Actual support de
 - Preserve users' original audio files.
 - Make unsupported features clearly visible rather than pretending they are active.
 - Prioritize low latency, reliability, and low background resource usage.
-- Respect provider terms and content rights for future online-library integrations.
+- Respect provider terms, API authorization and content rights for online-library integrations.
