@@ -349,12 +349,15 @@ fn get_sounds(board_id:Option<String>,state:State<'_,AppState>) -> Result<Vec<Va
 }
 
 #[tauri::command]
-fn add_local_sound(input:NewLocalSoundInput,state:State<'_,AppState>) -> Result<Value,String> {
+fn add_local_sound(input:NewLocalSoundInput,state:State<'_,AppState>,app:tauri::AppHandle) -> Result<Value,String> {
     let id=format!("snd-{}",Uuid::new_v4());
     let created=now();
     let file=PathBuf::from(&input.file_path);
     if !file.is_file() { return Err("The selected audio file no longer exists.".into()); }
     let label=file.extension().and_then(|x|x.to_str()).unwrap_or("Audio").to_uppercase();
+    if let Some(hotkey) = input.hotkey.as_deref().filter(|value| !value.trim().is_empty()) {
+        app.global_shortcut().register(hotkey).map_err(|e| format!("Could not register sound shortcut {hotkey}: {e}"))?;
+    }
     let db=state.db.lock().map_err(|e|e.to_string())?;
     db.execute("INSERT INTO sounds(id,board_id,name,category,source_type,source_label,file_path,volume,hotkey,mouse_button,playback_mode,icon_name,created_at) VALUES(?1,?2,?3,?4,'local',?5,?6,?7,?8,?9,?10,?11,?12)",
       params![id,input.board_id,input.name,input.category,label,input.file_path,input.volume,input.hotkey,input.mouse_button,input.playback_mode,input.icon_name,created]).map_err(|e|e.to_string())?;
@@ -362,7 +365,12 @@ fn add_local_sound(input:NewLocalSoundInput,state:State<'_,AppState>) -> Result<
 }
 
 #[tauri::command]
-fn update_sound(patch:UpdateSoundInput,state:State<'_,AppState>) -> Result<Value,String> {
+fn update_sound(patch:UpdateSoundInput,state:State<'_,AppState>,app:tauri::AppHandle) -> Result<Value,String> {
+    if let Some(Some(hotkey)) = patch.hotkey.as_ref() {
+        if !hotkey.trim().is_empty() {
+            app.global_shortcut().register(hotkey.as_str()).map_err(|e| format!("Could not register sound shortcut {hotkey}: {e}"))?;
+        }
+    }
     let db=state.db.lock().map_err(|e|e.to_string())?;
     let exists:Option<String>=db.query_row("SELECT id FROM sounds WHERE id=?1",params![patch.id],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
     if exists.is_none(){return Err("Sound not found".into());}
