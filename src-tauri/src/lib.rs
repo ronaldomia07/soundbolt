@@ -1224,6 +1224,16 @@ pub fn run() {
       .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, shortcut, event| {
         let pressed = event.state() == ShortcutState::Pressed;
         let key = shortcut.to_string().to_ascii_lowercase().replace(' ', "");
+        // Keep registrations stable, but make keyboard shortcuts inert when
+        // the user's global-shortcuts master switch is disabled.
+        let shortcuts_enabled = app.state::<AppState>().db.lock().ok().and_then(|db| {
+            db.query_row(
+                "SELECT json_extract(json,'$.hotkeys.global_hotkeys_enabled') FROM settings WHERE id=1",
+                [],
+                |row| row.get::<_, bool>(0),
+            ).ok()
+        }).unwrap_or(false);
+        if !shortcuts_enabled { return; }
         match key.as_str() {
             "ctrl+shift+s" if pressed => {
                 if let Some(window) = app.get_webview_window("main") {
