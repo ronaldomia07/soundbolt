@@ -31,6 +31,8 @@ struct AudioRoutingConfig {
     microphone_device: String,
     microphone_enabled: bool,
     microphone_gain: f32,
+    noise_gate_enabled: bool,
+    noise_gate_threshold: f32,
 }
 
 struct MicrophoneSource {
@@ -52,11 +54,12 @@ impl Source for MicrophoneSource {
     fn total_duration(&self) -> Option<Duration> { None }
 }
 
-fn push_microphone_samples(buffer: &Arc<Mutex<VecDeque<f32>>>, samples: &[f32], channels: usize, max_samples: usize) {
+fn push_microphone_samples(buffer: &Arc<Mutex<VecDeque<f32>>>, samples: &[f32], channels: usize, max_samples: usize, gate_enabled: bool, gate_threshold: f32) {
     if let Ok(mut queue) = buffer.lock() {
         for frame in samples.chunks(channels.max(1)) {
             let mono = frame.iter().copied().sum::<f32>() / frame.len().max(1) as f32;
-            queue.push_back(mono.clamp(-1.0,1.0));
+            let gated = if gate_enabled && mono.abs() < gate_threshold { 0.0 } else { mono };
+            queue.push_back(gated.clamp(-1.0,1.0));
         }
         while queue.len() > max_samples { queue.pop_front(); }
     }
@@ -147,16 +150,18 @@ impl AudioEngine {
                 let stream_config: cpal::StreamConfig = supported.clone().into();
                 let buffer = Arc::new(Mutex::new(VecDeque::<f32>::with_capacity(sample_rate as usize / 5)));
                 let max_samples = sample_rate as usize / 5;
+                let gate_enabled = config.noise_gate_enabled;
+                let gate_threshold = config.noise_gate_threshold;
                 let input_stream = match supported.sample_format() {
                     cpal::SampleFormat::F32 => {
                         let callback_buffer = buffer.clone();
-                        input_device.build_input_stream(&stream_config, move |data: &[f32], _| push_microphone_samples(&callback_buffer,data,channels,max_samples), move |e| eprintln!("Soundbolt microphone input: {e}"), None)
+                        input_device.build_input_stream(&stream_config, move |data: &[f32], _| push_microphone_samples(&callback_buffer,data,channels,max_samples,gate_enabled,gate_threshold), move |e| eprintln!("Soundbolt microphone input: {e}"), None)
                     }
                     cpal::SampleFormat::I16 => {
                         let callback_buffer = buffer.clone();
                         input_device.build_input_stream(&stream_config, move |data: &[i16], _| {
                             let converted = data.iter().map(|v| *v as f32 / 32768.0).collect::<Vec<_>>();
-                            push_microphone_samples(&callback_buffer,&converted,channels,max_samples);
+                            push_microphone_samples(&callback_buffer,&converted,channels,max_samples,gate_enabled,gate_threshold);
                         }, move |e| eprintln!("Soundbolt microphone input: {e}"), None)
                     }
                     cpal::SampleFormat::U16 => {
@@ -409,6 +414,8 @@ fn audio_routing_config_from_settings(settings: &Value) -> AudioRoutingConfig {
         microphone_device: settings.pointer("/microphone/input_device").and_then(Value::as_str).unwrap_or("Default Windows Microphone").to_string(),
         microphone_enabled: settings.pointer("/microphone/passthrough_enabled").and_then(Value::as_bool).unwrap_or(false),
         microphone_gain: settings.pointer("/microphone/real_mic_volume").and_then(Value::as_f64).unwrap_or(95.0).clamp(0.0,100.0) as f32 / 100.0,
+        noise_gate_enabled: settings.pointer("/microphone/noise_gate_enabled").and_then(Value::as_bool).unwrap_or(false),
+        noise_gate_threshold: 10f32.powf(settings.pointer("/microphone/noise_gate_threshold_db").and_then(Value::as_f64).unwrap_or(-48.0) as f32 / 20.0),
     }
 }
 
@@ -517,7 +524,9 @@ fn update_settings(settings: Value, state: State<'_, AppState>, app: tauri::AppH
         || old_config.route_to_personal != new_config.route_to_personal
         || old_config.route_to_virtual != new_config.route_to_virtual
         || old_config.microphone_device != new_config.microphone_device
-        || old_config.microphone_enabled != new_config.microphone_enabled;
+        || old_config.microphone_enabled != new_config.microphone_enabled
+        || old_config.noise_gate_enabled != new_config.noise_gate_enabled
+        || (old_config.noise_gate_threshold - new_config.noise_gate_threshold).abs() > f32::EPSILON;
     if let Ok(mut audio) = state.audio.lock() {
         if device_config_changed {
             *audio = None;
