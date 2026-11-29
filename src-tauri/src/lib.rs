@@ -643,6 +643,13 @@ fn add_local_sound(input:NewLocalSoundInput,state:State<'_,AppState>,app:tauri::
             app.global_shortcut().register(hotkey).map_err(|e| format!("Could not register sound shortcut {hotkey}: {e}"))?;
         }
     }
+    if let Some(button) = input.mouse_button.as_deref().filter(|value| !value.trim().is_empty()) {
+        let duplicate: i64 = db.query_row(
+            "SELECT COUNT(*) FROM sounds WHERE board_id=?1 AND lower(trim(mouse_button))=lower(trim(?2))",
+            params![input.board_id,button], |r| r.get(0)
+        ).map_err(|e| e.to_string())?;
+        if duplicate > 0 { return Err(format!("{button} is already assigned on this soundboard.")); }
+    }
     db.execute("INSERT INTO sounds(id,board_id,name,category,source_type,source_label,file_path,volume,hotkey,mouse_button,playback_mode,icon_name,created_at) VALUES(?1,?2,?3,?4,'local',?5,?6,?7,?8,?9,?10,?11,?12)",
       params![id,input.board_id,input.name,input.category,label,input.file_path,input.volume,input.hotkey,input.mouse_button,input.playback_mode,input.icon_name,created]).map_err(|e|e.to_string())?;
     Ok(json!({"id":id,"board_id":input.board_id,"name":input.name,"category":input.category,"source_type":"local","source_label":label,"file_path":input.file_path,"duration_ms":0,"volume":input.volume,"hotkey":input.hotkey,"mouse_button":input.mouse_button,"playback_mode":input.playback_mode,"is_favorite":false,"icon_name":input.icon_name,"play_count":0,"created_at":created}))
@@ -651,8 +658,17 @@ fn add_local_sound(input:NewLocalSoundInput,state:State<'_,AppState>,app:tauri::
 #[tauri::command]
 fn update_sound(patch:UpdateSoundInput,state:State<'_,AppState>,app:tauri::AppHandle) -> Result<Value,String> {
     let db=state.db.lock().map_err(|e|e.to_string())?;
-    let (old_hotkey, board_id): (Option<String>,String) = db.query_row("SELECT hotkey,board_id FROM sounds WHERE id=?1",params![patch.id],|r|Ok((r.get(0)?,r.get(1)?)))
+    let (old_hotkey, old_mouse_button, board_id): (Option<String>,Option<String>,String) = db.query_row("SELECT hotkey,mouse_button,board_id FROM sounds WHERE id=?1",params![patch.id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))
         .optional().map_err(|e|e.to_string())?.ok_or_else(||"Sound not found".to_string())?;
+    if let Some(next_button) = patch.mouse_button.as_deref().filter(|value| !value.trim().is_empty()) {
+        if old_mouse_button.as_deref().map(normalize_shortcut).as_deref() != Some(normalize_shortcut(next_button).as_str()) {
+            let duplicate: i64 = db.query_row(
+                "SELECT COUNT(*) FROM sounds WHERE id<>?1 AND board_id=?2 AND lower(trim(mouse_button))=lower(trim(?3))",
+                params![patch.id,board_id,next_button], |r| r.get(0)
+            ).map_err(|e| e.to_string())?;
+            if duplicate > 0 { return Err(format!("{next_button} is already assigned to another sound on this soundboard.")); }
+        }
+    }
     if let Some(next_hotkey) = patch.hotkey.as_ref() {
         if let Some(hotkey) = next_hotkey.as_deref().filter(|value| !value.trim().is_empty()) {
             let duplicate: i64 = db.query_row(
