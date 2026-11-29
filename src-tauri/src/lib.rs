@@ -696,7 +696,7 @@ fn update_sound(patch:UpdateSoundInput,state:State<'_,AppState>,app:tauri::AppHa
     let db=state.db.lock().map_err(|e|e.to_string())?;
     let (old_hotkey, old_mouse_button, board_id): (Option<String>,Option<String>,String) = db.query_row("SELECT hotkey,mouse_button,board_id FROM sounds WHERE id=?1",params![patch.id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))
         .optional().map_err(|e|e.to_string())?.ok_or_else(||"Sound not found".to_string())?;
-    if let Some(next_button) = patch.mouse_button.as_deref().filter(|value| !value.trim().is_empty()) {
+    if let Some(next_button) = patch.mouse_button.as_ref().and_then(|value| value.as_deref()).filter(|value| !value.trim().is_empty()) {
         if old_mouse_button.as_deref().map(normalize_shortcut).as_deref() != Some(normalize_shortcut(next_button).as_str()) {
             let duplicate: i64 = db.query_row(
                 "SELECT COUNT(*) FROM sounds WHERE id<>?1 AND board_id=?2 AND lower(trim(mouse_button))=lower(trim(?3))",
