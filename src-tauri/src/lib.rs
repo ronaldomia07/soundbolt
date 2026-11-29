@@ -34,6 +34,7 @@ struct AudioRoutingConfig {
     noise_gate_enabled: bool,
     noise_gate_threshold: f32,
     latency_ms: u32,
+    limiter_enabled: bool,
 }
 
 struct MicrophoneSource {
@@ -65,6 +66,45 @@ impl Source for MicrophoneSource {
     fn channels(&self) -> u16 { 1 }
     fn sample_rate(&self) -> u32 { self.sample_rate }
     fn total_duration(&self) -> Option<Duration> { None }
+}
+
+
+// A low-cost safety ceiling for decoded soundboard audio. This runs in the
+// playback iterator, so it does not require a separate DSP thread or buffer.
+struct PeakLimiter<S> {
+    source: S,
+    ceiling: f32,
+}
+
+impl<S> PeakLimiter<S> {
+    fn new(source: S) -> Self {
+        Self { source, ceiling: 0.98 }
+    }
+}
+
+impl<S> Iterator for PeakLimiter<S>
+where
+    S: Source<Item = f32>,
+{
+    type Item = f32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.source.next().map(|sample| sample.clamp(-self.ceiling, self.ceiling))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.source.size_hint()
+    }
+}
+
+impl<S> Source for PeakLimiter<S>
+where
+    S: Source<Item = f32>,
+{
+    fn current_frame_len(&self) -> Option<usize> { self.source.current_frame_len() }
+    fn channels(&self) -> u16 { self.source.channels() }
+    fn sample_rate(&self) -> u32 { self.source.sample_rate() }
+    fn total_duration(&self) -> Option<Duration> { self.source.total_duration() }
 }
 
 fn push_microphone_samples(buffer: &Arc<Mutex<VecDeque<f32>>>, samples: &[f32], channels: usize, max_samples: usize, gate_enabled: bool, gate_threshold: f32) {
@@ -246,7 +286,8 @@ impl AudioEngine {
                                     let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
                                     let sink = Sink::try_new(handle).map_err(|e| format!("Audio playback failed: {e}"))?;
                                     sink.set_volume((volume * *bus_gain).clamp(0.0, 1.0));
-                                    sink.append(source);
+                                    if config.limiter_enabled { sink.append(PeakLimiter::new(source)); }
+                                    else { sink.append(source); }
                                     next_sinks.push(sink);
                                 }
                                 if next_sinks.is_empty() { return Err("No audio output is active.".into()); }
@@ -294,7 +335,10 @@ impl AudioEngine {
                                 let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
                                 let sink = Sink::try_new(handle).map_err(|e| format!("Audio playback failed: {e}"))?;
                                 sink.set_volume((volume * *bus_gain).clamp(0.0, 1.0));
-                                if mode == "loop" { sink.append(source.repeat_infinite()); }
+                                if config.limiter_enabled {
+                                    if mode == "loop" { sink.append(PeakLimiter::new(source.repeat_infinite())); }
+                                    else { sink.append(PeakLimiter::new(source)); }
+                                } else if mode == "loop" { sink.append(source.repeat_infinite()); }
                                 else { sink.append(source); }
                                 next_sinks.push(sink);
                             }
@@ -452,6 +496,7 @@ fn audio_routing_config_from_settings(settings: &Value) -> AudioRoutingConfig {
         noise_gate_enabled: settings.pointer("/microphone/noise_gate_enabled").and_then(Value::as_bool).unwrap_or(false),
         noise_gate_threshold: 10f32.powf(settings.pointer("/microphone/noise_gate_threshold_db").and_then(Value::as_f64).unwrap_or(-48.0) as f32 / 20.0),
         latency_ms: settings.pointer("/audio/latency_ms").and_then(Value::as_u64).unwrap_or(30).clamp(10,200) as u32,
+        limiter_enabled: settings.pointer("/audio/limiter_enabled").and_then(Value::as_bool).unwrap_or(true),
     }
 }
 
@@ -580,6 +625,7 @@ fn update_settings(settings: Value, state: State<'_, AppState>, app: tauri::AppH
         || old_config.microphone_enabled != new_config.microphone_enabled
         || old_config.noise_gate_enabled != new_config.noise_gate_enabled
         || old_config.latency_ms != new_config.latency_ms
+        || old_config.limiter_enabled != new_config.limiter_enabled
         || (old_config.noise_gate_threshold - new_config.noise_gate_threshold).abs() > f32::EPSILON;
     let initially_muted = state.emergency_muted.lock().map(|value|*value).unwrap_or(false);
     if let Ok(mut audio) = state.audio.lock() {
@@ -1156,6 +1202,18 @@ fn select_game_profile(
         })
         .map(|(id, _)| id.clone())
         .unwrap_or_else(|| fallback.to_string())
+}
+
+#[cfg(test)]
+mod peak_limiter_tests {
+    use super::PeakLimiter;
+
+    #[test]
+    fn limiter_caps_positive_and_negative_peaks() {
+        let output = PeakLimiter::new(vec![-1.5_f32, -0.4, 0.4, 1.5].into_iter().map(|v| v))
+            .collect::<Vec<_>>();
+        assert_eq!(output, vec![-0.98, -0.4, 0.4, 0.98]);
+    }
 }
 
 #[cfg(test)]
