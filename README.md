@@ -1,5 +1,18 @@
 # Soundbolt
 
+## Online sound libraries
+
+The Online Sound Libraries screen provides official-site discovery links for Myinstants, Voicy and 101Soundboards, plus a local import workflow for audio files downloaded by the user from those sites. Myinstants search uses its public search page; Voicy and 101Soundboards discovery links open their official sites/search pages.
+
+Provider API integrations are intentionally gated by provider authorization:
+- **Voicy:** its REST API requires an API key issued by Voicy and sent using the `X-API-KEY` header. Request access from `support@voicy.network`.
+- **Myinstants:** use of its API requires an authorized integration, visible “Powered by Myinstants” branding/logo, and per-result attribution. Automated scraping or bulk indexing is not used.
+- **101Soundboards:** its help documentation identifies an MCP search service and a limited TTS API; it does not document a general-purpose public sound-download API. Soundbolt therefore links to the official site rather than extracting audio from pages.
+
+To add a sound, use the provider's own permitted download action, then choose **Import downloaded sounds** in Soundbolt. The imported local file is stored as a normal Soundbolt sound and can be assigned to a board and shortcut. This workflow does not imply that a provider has granted redistribution rights; users remain responsible for respecting each source's terms and content rights.
+
+
+
 **Your sounds. Your shortcuts. Your game.**
 
 Soundbolt is a Windows-first soundboard desktop application built with Tauri 2, React, TypeScript, and Rust.
