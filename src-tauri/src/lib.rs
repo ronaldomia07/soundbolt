@@ -468,14 +468,18 @@ fn get_audio_devices() -> Result<Vec<Value>,String> {
     let default_output = host.default_output_device().and_then(|d|d.name().ok());
     let default_input = host.default_input_device().and_then(|d|d.name().ok());
     let mut devices = Vec::new();
-    for device in host.output_devices().map_err(|e|format!("Could not enumerate playback devices: {e}"))? {
-        if let Ok(name) = device.name() {
-            devices.push(json!({"name":name,"direction":"output","is_default":default_output.as_deref()==Some(name.as_str())}));
+    if let Ok(outputs) = host.output_devices() {
+        for device in outputs {
+            if let Ok(name) = device.name() {
+                devices.push(json!({"name":name,"direction":"output","is_default":default_output.as_deref()==Some(name.as_str())}));
+            }
         }
     }
-    for device in host.input_devices().map_err(|e|format!("Could not enumerate microphone devices: {e}"))? {
-        if let Ok(name) = device.name() {
-            devices.push(json!({"name":name,"direction":"input","is_default":default_input.as_deref()==Some(name.as_str())}));
+    if let Ok(inputs) = host.input_devices() {
+        for device in inputs {
+            if let Ok(name) = device.name() {
+                devices.push(json!({"name":name,"direction":"input","is_default":default_input.as_deref()==Some(name.as_str())}));
+            }
         }
     }
     Ok(devices)
