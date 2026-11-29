@@ -410,6 +410,7 @@ export function App() {
           {activeSection === "audio_mixer" && (
             <AudioMixerView
               settings={settings}
+              audioDevices={audioDevices}
               onSaveSettings={handleSaveSettings}
             />
           )}
