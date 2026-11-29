@@ -4,7 +4,6 @@ import {
   ChevronRight,
   FolderHeart,
   Gamepad2,
-  Globe,
   Home,
   Keyboard,
   LayoutGrid,
@@ -31,7 +30,6 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: "home", label: "Home", icon: Home },
   { id: "soundboard", label: "Soundboard", icon: LayoutGrid },
-  { id: "online_library", label: "Online Library", icon: Globe },
   { id: "my_sounds", label: "My Sounds", icon: FolderHeart },
   { id: "keybinds", label: "Keybinds", icon: Keyboard },
   { id: "game_profiles", label: "Game Profiles", icon: Gamepad2 },

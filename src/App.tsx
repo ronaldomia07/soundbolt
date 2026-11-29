@@ -10,7 +10,6 @@ import {
   GameProfilesView,
   KeybindsView,
   MySoundsView,
-  OnlineLibraryView,
   VoiceTriggersView,
 } from "./views/FoundationViews";
 import { soundboltApi } from "./lib/tauriBridge";
@@ -32,7 +31,7 @@ function fileNameWithoutExt(path: string): string {
 }
 
 export function App() {
-  const [activeSection, setActiveSection] = useState<NavSection>("home");
+  const [activeSection, setActiveSection] = useState<NavSection>("soundboard");
   const [searchQuery, setSearchQuery] = useState("");
   const [runtimeInfo, setRuntimeInfo] = useState<AppRuntimeInfo | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -352,10 +351,6 @@ export function App() {
                 }
               }}
             />
-          )}
-
-          {activeSection === "online_library" && (
-            <OnlineLibraryView settings={settings} onImportLocalFiles={handleImportLocalFiles} />
           )}
 
           {activeSection === "my_sounds" && (

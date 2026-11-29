@@ -1,10 +1,8 @@
 import { useState } from "react";
 import {
   CheckCircle2,
-  ExternalLink,
   FolderPlus,
   Gamepad2,
-  Globe,
   Headphones,
   Keyboard,
   Mic,
@@ -23,125 +21,6 @@ import type {
   NewGameProfileInput,
   EditWavInput,
 } from "../types/soundbolt";
-
-export function OnlineLibraryView({
-  settings,
-  onImportLocalFiles,
-}: {
-  settings: AppSettings;
-  onImportLocalFiles: () => void;
-}) {
-  const [query, setQuery] = useState("");
-  const term = query.trim();
-  const encoded = encodeURIComponent(term);
-  const providers = [
-    {
-      id: "myinstants",
-      name: "Myinstants",
-      enabled: settings.online_libraries.myinstants_enabled,
-      description: "Browse the official sound-button catalogue. API access requires approval and attribution; Soundbolt does not scrape or bulk-index this site.",
-      href: term ? `https://www.myinstants.com/en/search/?name=${encoded}` : "https://www.myinstants.com/",
-      action: "Search Myinstants",
-      access: "Official website search",
-      attribution: "Powered by Myinstants attribution is required for an authorized API integration.",
-    },
-    {
-      id: "voicy",
-      name: "Voicy",
-      enabled: settings.online_libraries.voicy_enabled,
-      description: "Browse Voicy's sound library. In-app API search requires a key issued by Voicy; request one from support@voicy.network.",
-      href: "https://www.voicy.network/",
-      action: "Open Voicy",
-      access: "API key required",
-      attribution: "API key is sent only to Voicy's API when an authorized adapter is configured.",
-    },
-    {
-      id: "soundboards101",
-      name: "101Soundboards",
-      enabled: settings.online_libraries.soundboards101_enabled,
-      description: "Explore sounds and soundboards on the official site. Its documented public interfaces include an MCP search service and a limited TTS API, not a general public sound-download API.",
-      href: "https://www.101soundboards.com/",
-      action: "Open 101Soundboards",
-      access: "Official website / MCP search",
-      attribution: "Use the source page and respect its download and content terms.",
-    },
-  ];
-
-  return (
-    <div className="space-y-5">
-      <div className="rounded-2xl border border-[#232636] bg-[#11131C] p-6">
-        <div className="flex items-start gap-3">
-          <Globe className="mt-0.5 h-5 w-5 text-[#F43F5E]" />
-          <div>
-            <h2 className="text-base font-semibold text-white">Online Sound Libraries</h2>
-            <p className="mt-1 text-xs leading-relaxed text-zinc-400">
-              Search provider catalogues on their official websites. Download sounds using each provider's own controls, then import the downloaded audio into Soundbolt. Direct in-app API search and download are enabled only where the provider grants API access.
-            </p>
-          </div>
-        </div>
-        <div className="mt-5 flex flex-col gap-2 sm:flex-row">
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && term) {
-                window.open(`https://www.myinstants.com/en/search/?name=${encoded}`, "_blank", "noopener,noreferrer");
-              }
-            }}
-            placeholder="Search sound effects, memes, reactions..."
-            className="h-10 min-w-0 flex-1 rounded-lg border border-[#303449] bg-[#0D0E15] px-3 text-xs text-white outline-none focus:border-[#E11D48]"
-          />
-          <button
-            type="button"
-            onClick={onImportLocalFiles}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#E11D48] px-4 text-xs font-semibold text-white hover:bg-[#F43F5E]"
-          >
-            <FolderPlus className="h-4 w-4" /> Import downloaded sounds
-          </button>
-        </div>
-        {term && (
-          <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
-            <a href={`https://www.myinstants.com/en/search/?name=${encoded}`} target="_blank" rel="noreferrer" className="rounded-lg border border-[#34384C] px-3 py-2 text-zinc-200 hover:border-[#E11D48]">Search Myinstants for "{term}"</a>
-            <a href={`https://www.google.com/search?q=site%3Avoicy.network+${encoded}`} target="_blank" rel="noreferrer" className="rounded-lg border border-[#34384C] px-3 py-2 text-zinc-200 hover:border-[#E11D48]">Find on Voicy</a>
-            <a href={`https://www.google.com/search?q=site%3A101soundboards.com+${encoded}`} target="_blank" rel="noreferrer" className="rounded-lg border border-[#34384C] px-3 py-2 text-zinc-200 hover:border-[#E11D48]">Find on 101Soundboards</a>
-          </div>
-        )}
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        {providers.map((provider) => (
-          <div key={provider.id} className="flex flex-col rounded-xl border border-[#212434] bg-[#11131C] p-5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-white">{provider.name}</h3>
-              <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${provider.enabled ? "bg-emerald-500/15 text-emerald-300" : "bg-zinc-800 text-zinc-400"}`}>
-                {provider.enabled ? "Enabled" : "Disabled"}
-              </span>
-            </div>
-            <p className="mt-3 flex-1 text-xs leading-relaxed text-zinc-400">{provider.description}</p>
-            <div className="mt-4 rounded-lg border border-[#24283A] bg-[#0D0E15] p-3">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">Access</div>
-              <div className="mt-1 text-xs font-medium text-zinc-200">{provider.access}</div>
-            </div>
-            <a href={provider.href} target="_blank" rel="noreferrer" className="mt-4 inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-[#34384C] text-xs font-semibold text-zinc-100 hover:border-[#E11D48] hover:text-white">
-              {provider.action} <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-            <p className="mt-2 text-[10px] leading-relaxed text-zinc-500">{provider.attribution}</p>
-          </div>
-        ))}
-      </div>
-      <div className="rounded-xl border border-[#252A3D] bg-[#10121B] p-4">
-        <div className="text-xs font-semibold text-zinc-200">Import workflow</div>
-        <ol className="mt-2 list-decimal space-y-1 pl-4 text-[11px] text-zinc-400">
-          <li>Search and preview a sound on the provider's official website.</li>
-          <li>Use the provider's own download action where available and permitted.</li>
-          <li>Choose "Import downloaded sounds" and select the saved MP3, WAV, OGG, FLAC or M4A files.</li>
-          <li>Assign the imported sounds to a soundboard and configure their shortcuts.</li>
-        </ol>
-        <p className="mt-3 text-[10px] text-zinc-500">Provider search pages open in your default browser. Soundbolt does not copy protected audio from provider pages or bypass account, API, or download restrictions.</p>
-      </div>
-    </div>
-  );
-}
 
 export function MySoundsView({
   sounds,

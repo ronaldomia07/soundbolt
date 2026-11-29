@@ -1,7 +1,6 @@
 export type NavSection =
   | "home"
   | "soundboard"
-  | "online_library"
   | "my_sounds"
   | "keybinds"
   | "game_profiles"

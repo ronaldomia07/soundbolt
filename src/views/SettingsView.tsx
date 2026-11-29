@@ -3,7 +3,6 @@ import {
   Cpu,
   Download,
   Gamepad2,
-  Globe,
   HardDrive,
   Headphones,
   Keyboard,
@@ -43,7 +42,6 @@ const CATEGORIES: Array<{
   { id: "hotkeys", label: "Hotkeys", icon: Keyboard },
   { id: "voice_triggers", label: "Voice Triggers", icon: Sliders },
   { id: "game_detection", label: "Game Detection", icon: Gamepad2 },
-  { id: "online_libraries", label: "Online Libraries", icon: Globe },
   { id: "storage", label: "Storage", icon: HardDrive },
   { id: "performance", label: "Performance", icon: Cpu },
   { id: "advanced", label: "Advanced", icon: Wrench },
@@ -700,67 +698,6 @@ export function SettingsView({
                   game_detection: {
                     ...draft.game_detection,
                     notify_on_profile_switch: val,
-                  },
-                })
-              }
-            />
-          </div>
-        )}
-
-        {activeCategory === "online_libraries" && (
-          <div className="space-y-3">
-            <ToggleRow
-              label="Myinstants Provider"
-              description="Enable the official Myinstants search shortcut. API integration requires provider approval and attribution."
-              checked={draft.online_libraries.myinstants_enabled}
-              onChange={(val) =>
-                commit({
-                  ...draft,
-                  online_libraries: {
-                    ...draft.online_libraries,
-                    myinstants_enabled: val,
-                  },
-                })
-              }
-            />
-            <ToggleRow
-              label="Voicy Provider"
-              description="Enable the official Voicy browser shortcut. In-app search requires an API key from Voicy."
-              checked={draft.online_libraries.voicy_enabled}
-              onChange={(val) =>
-                commit({
-                  ...draft,
-                  online_libraries: {
-                    ...draft.online_libraries,
-                    voicy_enabled: val,
-                  },
-                })
-              }
-            />
-            <ToggleRow
-              label="101Soundboards Provider"
-              description="Enable the official 101Soundboards browser shortcut. General-purpose public sound-download API is not documented."
-              checked={draft.online_libraries.soundboards101_enabled}
-              onChange={(val) =>
-                commit({
-                  ...draft,
-                  online_libraries: {
-                    ...draft.online_libraries,
-                    soundboards101_enabled: val,
-                  },
-                })
-              }
-            />
-            <ToggleRow
-              label="Cache Imported Sounds Locally"
-              description="Keep sounds you explicitly download from providers in your local Soundbolt library."
-              checked={draft.online_libraries.cache_streamed_sounds}
-              onChange={(val) =>
-                commit({
-                  ...draft,
-                  online_libraries: {
-                    ...draft.online_libraries,
-                    cache_streamed_sounds: val,
                   },
                 })
               }
