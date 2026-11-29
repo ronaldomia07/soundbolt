@@ -1034,6 +1034,42 @@ fn delete_game_profile(profile_id: String, state: State<'_, AppState>) -> Result
 
 
 #[tauri::command]
+fn remove_silence_with_padding(samples: &[i16], channels: usize, threshold: f64, padding_frames: usize) -> Vec<i16> {
+    let channels = channels.max(1);
+    let frame_count = samples.len() / channels;
+    let mut keep = vec![false; frame_count];
+
+    for (index, frame) in samples.chunks_exact(channels).enumerate() {
+        let peak = frame.iter().map(|sample| (*sample as i32).abs()).max().unwrap_or(0) as f64;
+        if peak > threshold {
+            let start = index.saturating_sub(padding_frames);
+            let end = (index + padding_frames + 1).min(frame_count);
+            keep[start..end].fill(true);
+        }
+    }
+
+    let mut compacted = Vec::with_capacity(samples.len());
+    for (index, frame) in samples.chunks_exact(channels).enumerate() {
+        if keep[index] {
+            compacted.extend_from_slice(frame);
+        }
+    }
+    compacted
+}
+
+fn fade_out_gain(frame: usize, frame_count: usize, fade_out_frames: usize) -> f64 {
+    if fade_out_frames == 0 || frame < frame_count.saturating_sub(fade_out_frames) {
+        return 1.0;
+    }
+    if fade_out_frames <= 1 {
+        return 0.0;
+    }
+    let fade_start = frame_count.saturating_sub(fade_out_frames);
+    (frame_count.saturating_sub(1 + frame)) as f64 / (fade_out_frames - 1) as f64
+        .max(0.0)
+        .min(1.0)
+}
+
 fn edit_wav(input: EditWavInput) -> Result<String,String> {
     let mut reader = hound::WavReader::open(&input.source_path)
         .map_err(|e| format!("Could not read WAV file: {e}"))?;
@@ -1055,12 +1091,10 @@ fn edit_wav(input: EditWavInput) -> Result<String,String> {
     let mut output = samples[start_frame * channels..end_frame * channels].to_vec();
     if input.remove_silence {
         let threshold = 32767.0 * 10f64.powf(input.silence_threshold_db.clamp(-80.0,-10.0) / 20.0);
-        let mut compacted = Vec::with_capacity(output.len());
-        for frame in output.chunks_exact(channels) {
-            let peak = frame.iter().map(|sample| (*sample as i32).abs()).max().unwrap_or(0) as f64;
-            if peak > threshold { compacted.extend_from_slice(frame); }
-        }
-        output = compacted;
+        // Preserve 10 ms of room tone around detected audio so consonants,
+        // transients, and natural decay are not cut at the threshold boundary.
+        let padding_frames = ((spec.sample_rate as u64 * 10) / 1000) as usize;
+        output = remove_silence_with_padding(&output, channels, threshold, padding_frames);
         if output.is_empty() { return Err("Silence removal would leave no audio. Lower the silence threshold.".into()); }
     }
 
@@ -1095,9 +1129,7 @@ fn edit_wav(input: EditWavInput) -> Result<String,String> {
     let user_gain = 10f64.powf(input.gain_db.clamp(-24.0,12.0) / 20.0);
     for frame in 0..frame_count {
         let fade_in_gain = if fade_in > 0 && frame < fade_in { frame as f64 / fade_in as f64 } else { 1.0 };
-        let fade_out_gain = if fade_out > 0 && frame >= frame_count.saturating_sub(fade_out) {
-            (frame_count.saturating_sub(frame)) as f64 / fade_out as f64
-        } else { 1.0 };
+        let fade_out_gain = fade_out_gain(frame, frame_count, fade_out);
         let factor = normalize_gain * user_gain * fade_in_gain.min(1.0) * fade_out_gain.min(1.0);
         for channel in 0..channels {
             let index = frame * channels + channel;
@@ -1125,6 +1157,43 @@ fn select_game_profile(
         })
         .map(|(id, _)| id.clone())
         .unwrap_or_else(|| fallback.to_string())
+}
+
+#[cfg(test)]
+mod audio_editor_tests {
+    use super::{fade_out_gain, remove_silence_with_padding};
+
+    #[test]
+    fn silence_removal_keeps_stereo_frames_together() {
+        let samples = [0, 0, 1000, -1000, 0, 0];
+        let result = remove_silence_with_padding(&samples, 2, 100.0, 0);
+        assert_eq!(result, vec![1000, -1000]);
+    }
+
+    #[test]
+    fn silence_removal_preserves_configured_context_around_audio() {
+        let samples = [0, 0, 0, 1200, 0, 0, 0];
+        let result = remove_silence_with_padding(&samples, 1, 100.0, 2);
+        assert_eq!(result, vec![0, 0, 1200, 0, 0]);
+    }
+
+    #[test]
+    fn silence_removal_returns_empty_for_all_silent_audio() {
+        let result = remove_silence_with_padding(&[0, 0, 0], 1, 100.0, 1);
+        assert!(result.is_empty());
+    }
+
+    #[test]
+    fn fade_out_reaches_zero_on_last_frame() {
+        assert_eq!(fade_out_gain(9, 10, 4), 0.0);
+        assert_eq!(fade_out_gain(6, 10, 4), 1.0);
+        assert_eq!(fade_out_gain(7, 10, 4), 2.0 / 3.0);
+    }
+
+    #[test]
+    fn one_frame_fade_out_mutes_the_last_frame() {
+        assert_eq!(fade_out_gain(9, 10, 1), 0.0);
+    }
 }
 
 #[cfg(test)]
