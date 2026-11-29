@@ -1436,7 +1436,7 @@ mod profile_detection_tests {
 }
 
 fn audio_output_device_available(name: &str) -> bool {
-    use cpal::traits::HostTrait;
+    use cpal::traits::{DeviceTrait, HostTrait};
     let host = cpal::default_host();
     if name.is_empty() || name == "Default Windows Playback Device" {
         return host.default_output_device().is_some();
@@ -1447,7 +1447,7 @@ fn audio_output_device_available(name: &str) -> bool {
 }
 
 fn audio_input_device_available(name: &str) -> bool {
-    use cpal::traits::HostTrait;
+    use cpal::traits::{DeviceTrait, HostTrait};
     let host = cpal::default_host();
     if name.is_empty() || name == "Default Windows Microphone" {
         return host.default_input_device().is_some();
