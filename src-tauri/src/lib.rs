@@ -1042,6 +1042,7 @@ fn start_game_detection(app: tauri::AppHandle) {
                 let target = profiles.iter()
                     .find(|(id, exe)| id != &fallback
                         && !exe.trim().is_empty()
+                        && !exe.eq_ignore_ascii_case("explorer.exe")
                         && running.contains(&exe.to_ascii_lowercase()))
                     .map(|(id, _)| id.clone())
                     .unwrap_or(fallback);
