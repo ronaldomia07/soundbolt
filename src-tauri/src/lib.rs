@@ -658,6 +658,12 @@ fn add_local_sound(input:NewLocalSoundInput,state:State<'_,AppState>,app:tauri::
     let file=PathBuf::from(&input.file_path);
     if !file.is_file() { return Err("The selected audio file no longer exists.".into()); }
     let label=file.extension().and_then(|x|x.to_str()).unwrap_or("Audio").to_uppercase();
+    let audio_file = File::open(&file).map_err(|e| format!("Could not open selected audio file: {e}"))?;
+    let decoder = Decoder::new(BufReader::new(audio_file))
+        .map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
+    let duration_ms = decoder.total_duration()
+        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or(0);
     let db=state.db.lock().map_err(|e|e.to_string())?;
     if let Some(button) = input.mouse_button.as_deref().filter(|value| !value.trim().is_empty()) {
         let duplicate: i64 = db.query_row(
@@ -680,9 +686,9 @@ fn add_local_sound(input:NewLocalSoundInput,state:State<'_,AppState>,app:tauri::
             app.global_shortcut().register(hotkey).map_err(|e| format!("Could not register sound shortcut {hotkey}: {e}"))?;
         }
     }
-    db.execute("INSERT INTO sounds(id,board_id,name,category,source_type,source_label,file_path,volume,hotkey,mouse_button,playback_mode,icon_name,created_at) VALUES(?1,?2,?3,?4,'local',?5,?6,?7,?8,?9,?10,?11,?12)",
-      params![id,input.board_id,input.name,input.category,label,input.file_path,input.volume,input.hotkey,input.mouse_button,input.playback_mode,input.icon_name,created]).map_err(|e|e.to_string())?;
-    Ok(json!({"id":id,"board_id":input.board_id,"name":input.name,"category":input.category,"source_type":"local","source_label":label,"file_path":input.file_path,"duration_ms":0,"volume":input.volume,"hotkey":input.hotkey,"mouse_button":input.mouse_button,"playback_mode":input.playback_mode,"is_favorite":false,"icon_name":input.icon_name,"play_count":0,"created_at":created}))
+    db.execute("INSERT INTO sounds(id,board_id,name,category,source_type,source_label,file_path,duration_ms,volume,hotkey,mouse_button,playback_mode,icon_name,created_at) VALUES(?1,?2,?3,?4,'local',?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+      params![id,input.board_id,input.name,input.category,label,input.file_path,duration_ms,input.volume,input.hotkey,input.mouse_button,input.playback_mode,input.icon_name,created]).map_err(|e|e.to_string())?;
+    Ok(json!({"id":id,"board_id":input.board_id,"name":input.name,"category":input.category,"source_type":"local","source_label":label,"file_path":input.file_path,"duration_ms":duration_ms,"volume":input.volume,"hotkey":input.hotkey,"mouse_button":input.mouse_button,"playback_mode":input.playback_mode,"is_favorite":false,"icon_name":input.icon_name,"play_count":0,"created_at":created}))
 }
 
 #[tauri::command]
