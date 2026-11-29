@@ -425,14 +425,18 @@ fn audio_routing_config(db: &Connection) -> AudioRoutingConfig {
     let raw = db.query_row("SELECT json FROM settings WHERE id=1", [], |r| r.get::<_,String>(0)).unwrap_or_default();
     let settings: Value = serde_json::from_str(&raw).unwrap_or_default();
     let mut config = audio_routing_config_from_settings(&settings);
-    let profile_routes: Option<(i64,i64)> = db.query_row(
-        "SELECT personal_audio_enabled,virtual_mic_enabled FROM game_profiles WHERE is_active=1 LIMIT 1",
+    let profile_routes: Option<(String,i64,i64)> = db.query_row(
+        "SELECT id,personal_audio_enabled,virtual_mic_enabled FROM game_profiles WHERE is_active=1 LIMIT 1",
         [],
-        |r| Ok((r.get(0)?,r.get(1)?))
+        |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))
     ).optional().ok().flatten();
-    if let Some((personal_enabled,virtual_enabled)) = profile_routes {
-        config.route_to_personal &= personal_enabled != 0;
-        config.route_to_virtual &= virtual_enabled != 0;
+    // The built-in desktop profile follows the global mixer switches. Custom game
+    // profiles can further restrict which output buses receive soundboard audio.
+    if let Some((profile_id,personal_enabled,virtual_enabled)) = profile_routes {
+        if profile_id != "profile-default" {
+            config.route_to_personal &= personal_enabled != 0;
+            config.route_to_virtual &= virtual_enabled != 0;
+        }
     }
     config
 }
