@@ -274,13 +274,21 @@ fn default_settings() -> Value {
 
 fn now() -> String { Utc::now().to_rfc3339() }
 
-fn sound_output_gain(db: &Connection, sound_volume: f64) -> f32 {
+fn audio_routing_config(db: &Connection) -> AudioRoutingConfig {
     let raw = db.query_row("SELECT json FROM settings WHERE id=1", [], |r| r.get::<_,String>(0)).unwrap_or_default();
     let settings: Value = serde_json::from_str(&raw).unwrap_or_default();
-    let master = settings.pointer("/audio/master_volume").and_then(Value::as_f64).unwrap_or(100.0) / 100.0;
-    let effects = settings.pointer("/audio/sound_effects_volume").and_then(Value::as_f64).unwrap_or(100.0) / 100.0;
-    let personal = settings.pointer("/audio/personal_output_volume").and_then(Value::as_f64).unwrap_or(100.0) / 100.0;
-    (sound_volume * master * effects * personal).clamp(0.0, 1.5) as f32
+    let master = settings.pointer("/audio/master_volume").and_then(Value::as_f64).unwrap_or(90.0) / 100.0;
+    let effects = settings.pointer("/audio/sound_effects_volume").and_then(Value::as_f64).unwrap_or(85.0) / 100.0;
+    let personal = settings.pointer("/audio/personal_output_volume").and_then(Value::as_f64).unwrap_or(85.0) / 100.0;
+    let virtual = settings.pointer("/audio/virtual_mic_volume").and_then(Value::as_f64).unwrap_or(80.0) / 100.0;
+    AudioRoutingConfig {
+        personal_device: settings.pointer("/audio/personal_output_device").and_then(Value::as_str).unwrap_or("Default Windows Playback Device").to_string(),
+        virtual_device: settings.pointer("/audio/virtual_mic_device").and_then(Value::as_str).unwrap_or("CABLE Input (VB-Audio Virtual Cable)").to_string(),
+        route_to_personal: settings.pointer("/audio/route_to_personal").and_then(Value::as_bool).unwrap_or(true),
+        route_to_virtual: settings.pointer("/audio/route_to_virtual_mic").and_then(Value::as_bool).unwrap_or(false),
+        personal_gain: (master * effects * personal).clamp(0.0,1.0) as f32,
+        virtual_gain: (master * effects * virtual).clamp(0.0,1.0) as f32,
+    }
 }
 
 fn init_database(path: &PathBuf) -> Result<Connection, String> {
@@ -353,6 +361,7 @@ fn update_settings(settings: Value, state: State<'_, AppState>, app: tauri::AppH
     let db=state.db.lock().map_err(|e|e.to_string())?;
     db.execute("INSERT INTO settings(id,json) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET json=excluded.json",params![settings.to_string()]).map_err(|e|e.to_string())?;
     drop(db);
+    if let Ok(mut audio) = state.audio.lock() { *audio = None; }
     let launch = settings.pointer("/general/launch_on_startup").and_then(Value::as_bool).unwrap_or(false);
     if launch { app.autolaunch().enable().map_err(|e|e.to_string())?; }
     else { app.autolaunch().disable().map_err(|e|e.to_string())?; }
@@ -365,6 +374,8 @@ fn reset_settings(state: State<'_, AppState>) -> Result<Value,String> {
     let settings=default_settings();
     let db=state.db.lock().map_err(|e|e.to_string())?;
     db.execute("UPDATE settings SET json=?1 WHERE id=1",params![settings.to_string()]).map_err(|e|e.to_string())?;
+    drop(db);
+    if let Ok(mut audio) = state.audio.lock() { *audio = None; }
     Ok(settings)
 }
 
@@ -509,14 +520,14 @@ fn delete_sound(id:String,state:State<'_,AppState>,app:tauri::AppHandle) -> Resu
 
 #[tauri::command]
 fn play_sound(id:String,state:State<'_,AppState>) -> Result<(),String> {
-    let (path,gain):(String,f32)={let db=state.db.lock().map_err(|e|e.to_string())?;
+    let (path,volume,config):(String,f32,AudioRoutingConfig)={let db=state.db.lock().map_err(|e|e.to_string())?;
       let (path,volume):(String,f64)=db.query_row("SELECT file_path,volume FROM sounds WHERE id=?1",params![id],|r|Ok((r.get::<_,Option<String>>(0)?.unwrap_or_default(),r.get(1)?))).map_err(|e|e.to_string())?;
-      (path,sound_output_gain(&db,volume))};
+      (path,volume as f32,audio_routing_config(&db))};
     if path.is_empty(){return Err("This sound has no local audio file.".into());}
     let mut guard=state.audio.lock().map_err(|e|e.to_string())?;
-    if guard.is_none(){*guard=Some(AudioEngine::new()?);}
+    if guard.is_none(){*guard=Some(AudioEngine::new(config)?);}
     let engine=guard.as_mut().unwrap();
-    engine.play(id.clone(),PathBuf::from(path),gain)?;
+    engine.play(id.clone(),PathBuf::from(path),volume)?;
     let db=state.db.lock().map_err(|e|e.to_string())?;
     db.execute("UPDATE sounds SET play_count=play_count+1 WHERE id=?1",params![id]).map_err(|e|e.to_string())?;
     Ok(())
@@ -637,16 +648,16 @@ fn trigger_sound_shortcut(app: &tauri::AppHandle, shortcut: &str, pressed: bool)
             .filter_map(Result::ok)
             .find(|row| row.4.as_deref().map(normalize_shortcut).as_deref() == Some(normalize_shortcut(shortcut).as_str())
                 || row.5.as_deref().map(normalize_shortcut).as_deref() == Some(normalize_shortcut(shortcut).as_str()));
-        matched.map(|(id,path,volume,mode,_,_)| (id,path,sound_output_gain(&db,volume),mode))
+        matched.map(|(id,path,volume,mode,_,_)| (id,path,volume as f32,mode,audio_routing_config(&db)))
     };
-    let Some((id, path, gain, mode)) = sound else { return; };
+    let Some((id, path, volume, mode, config)) = sound else { return; };
     if path.is_empty() { return; }
     let mut audio = match state.audio.lock() { Ok(audio) => audio, Err(_) => return };
     if audio.is_none() {
-        match AudioEngine::new() { Ok(engine) => *audio = Some(engine), Err(error) => { eprintln!("Soundbolt audio: {error}"); return; } }
+        match AudioEngine::new(config) { Ok(engine) => *audio = Some(engine), Err(error) => { eprintln!("Soundbolt audio: {error}"); return; } }
     }
     if let Some(engine) = audio.as_mut() {
-        if let Err(error) = engine.trigger(id.clone(), PathBuf::from(path), gain, mode.clone(), pressed) {
+        if let Err(error) = engine.trigger(id.clone(), PathBuf::from(path), volume, mode.clone(), pressed) {
             if pressed { eprintln!("Soundbolt shortcut playback: {error}"); }
         } else if pressed {
             if let Ok(db) = state.db.lock() {
