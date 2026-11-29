@@ -36,12 +36,12 @@ export function OnlineLibraryView({
     {
       name: "Voicy",
       enabled: settings.online_libraries.voicy_enabled,
-      status: "Provider adapter scheduled for Milestone 4",
+      status: "Not connected — provider search and import are not available yet",
     },
     {
       name: "101Soundboards",
       enabled: settings.online_libraries.soundboards101_enabled,
-      status: "Provider adapter scheduled for Milestone 4",
+      status: "Not connected — provider search and import are not available yet",
     },
   ];
 
