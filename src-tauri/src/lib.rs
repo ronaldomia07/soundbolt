@@ -1220,11 +1220,12 @@ fn select_game_profile(
 #[cfg(test)]
 mod peak_limiter_tests {
     use super::PeakLimiter;
+    use rodio::buffer::SamplesBuffer;
 
     #[test]
     fn limiter_caps_positive_and_negative_peaks() {
-        let output = PeakLimiter::new(vec![-1.5_f32, -0.4, 0.4, 1.5].into_iter().map(|v| v))
-            .collect::<Vec<_>>();
+        let source = SamplesBuffer::new(1, 48_000, vec![-1.5_f32, -0.4, 0.4, 1.5]);
+        let output = PeakLimiter::new(source).collect::<Vec<_>>();
         assert_eq!(output, vec![-0.98, -0.4, 0.4, 0.98]);
     }
 }
