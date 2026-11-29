@@ -518,7 +518,7 @@ export function AudioMixerView({
           <label className="inline-flex items-center gap-2"><input type="checkbox" checked={settings.audio.route_to_personal} onChange={(e) => onSaveSettings({ ...settings, audio: { ...settings.audio, route_to_personal: e.target.checked } })} /> Route to headphones / speakers</label>
           <label className="inline-flex items-center gap-2"><input type="checkbox" checked={settings.audio.route_to_virtual_mic} onChange={(e) => onSaveSettings({ ...settings, audio: { ...settings.audio, route_to_virtual_mic: e.target.checked } })} /> Route to virtual microphone</label>
         </div>
-        <p className="mt-3 text-[11px] text-zinc-500">Virtual microphone routing sends sound effects to a playback endpoint such as VB-CABLE Input. Install a compatible virtual audio driver separately and select its playback endpoint. Real microphone passthrough and mixing are not implemented yet.</p>
+        <p className="mt-3 text-[11px] text-zinc-500">Virtual microphone routing sends sound effects to a playback endpoint such as VB-CABLE Input. Install a compatible virtual audio driver separately and select its playback endpoint. When enabled, Soundbolt can also capture the selected real microphone and mix it into that virtual output. This is passthrough, not voice-command recognition.</p>
         <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5">
           {faders.map((f) => {
             const Icon = f.icon;
