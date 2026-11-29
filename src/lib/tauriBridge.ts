@@ -4,6 +4,7 @@ import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialo
 import type {
   AppRuntimeInfo,
   AppSettings,
+  AudioDevice,
   GameProfile,
   NewGameProfileInput,
   EditWavInput,
@@ -130,6 +131,11 @@ export const soundboltApi = {
         },
       ],
     };
+  },
+
+  async getAudioDevices(): Promise<AudioDevice[]> {
+    if (isTauriRuntime()) return invoke<AudioDevice[]>("get_audio_devices");
+    return [];
   },
 
   async getSettings(): Promise<AppSettings> {
