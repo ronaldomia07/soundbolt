@@ -407,9 +407,11 @@ export function SettingsView({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="rounded-xl border border-[#202333] bg-[#0D0E15] p-3.5">
                 <label className="mb-1.5 block text-xs font-semibold text-zinc-200">
-                  Sample Rate
+                  Sample Rate (device-managed)
                 </label>
+                <p className="mb-2 text-[10px] text-zinc-500">The audio backend currently uses the selected device's native format; this preference is not applied.</p>
                 <select
+                  disabled
                   value={draft.audio.sample_rate_hz}
                   onChange={(e) =>
                     commit({
