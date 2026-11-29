@@ -20,6 +20,16 @@ use sysinfo::{ProcessesToUpdate, System};
 use std::collections::HashSet;
 use std::time::Duration;
 
+#[derive(Clone)]
+struct AudioRoutingConfig {
+    personal_device: String,
+    virtual_device: String,
+    route_to_personal: bool,
+    route_to_virtual: bool,
+    personal_gain: f32,
+    virtual_gain: f32,
+}
+
 enum AudioCommand {
     Play { id: String, path: PathBuf, volume: f32, reply: mpsc::SyncSender<Result<(), String>> },
     Trigger { id: String, path: PathBuf, volume: f32, mode: String, pressed: bool, reply: mpsc::SyncSender<Result<(), String>> },
@@ -33,17 +43,58 @@ struct AudioEngine {
 }
 
 impl AudioEngine {
-    fn new() -> Result<Self, String> {
+    fn new(config: AudioRoutingConfig) -> Result<Self, String> {
+        use cpal::traits::{DeviceTrait, HostTrait};
         let (sender, receiver) = mpsc::channel::<AudioCommand>();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
         std::thread::Builder::new().name("soundbolt-audio".into()).spawn(move || {
-            let (stream, handle) = match OutputStream::try_default() {
-                Ok(output) => { let _ = ready_tx.send(Ok(())); output }
-                Err(error) => { let _ = ready_tx.send(Err(format!("Could not initialize Windows audio output: {error}"))); return; }
-            };
-            let _stream = stream;
-            let mut sinks: HashMap<String, Sink> = HashMap::new();
+            let host = cpal::default_host();
+            let mut outputs: Vec<(OutputStream, rodio::OutputStreamHandle, f32)> = Vec::new();
+
+            if config.route_to_personal {
+                let device = if config.personal_device.is_empty() || config.personal_device == "Default Windows Playback Device" {
+                    host.default_output_device()
+                } else {
+                    host.output_devices().ok().and_then(|devices| devices.into_iter().find(|d| d.name().ok().as_deref() == Some(config.personal_device.as_str())))
+                        .or_else(|| host.default_output_device())
+                };
+                let Some(device) = device else {
+                    let _ = ready_tx.send(Err("No personal audio output device is available.".into()));
+                    return;
+                };
+                match OutputStream::try_from_device(&device) {
+                    Ok((stream, handle)) => outputs.push((stream, handle, config.personal_gain)),
+                    Err(error) => {
+                        let _ = ready_tx.send(Err(format!("Could not open personal audio output: {error}")));
+                        return;
+                    }
+                }
+            }
+
+            if config.route_to_virtual {
+                let device = host.output_devices().ok().and_then(|devices| devices.into_iter().find(|d| d.name().ok().as_deref() == Some(config.virtual_device.as_str())));
+                let Some(device) = device else {
+                    let _ = ready_tx.send(Err(format!("Virtual microphone playback endpoint '{}' was not found. Install/configure VB-CABLE or select a compatible virtual device.", config.virtual_device)));
+                    return;
+                };
+                match OutputStream::try_from_device(&device) {
+                    Ok((stream, handle)) => outputs.push((stream, handle, config.virtual_gain)),
+                    Err(error) => {
+                        let _ = ready_tx.send(Err(format!("Could not open virtual microphone output '{}': {error}", config.virtual_device)));
+                        return;
+                    }
+                }
+            }
+
+            if outputs.is_empty() {
+                let _ = ready_tx.send(Err("Enable at least one audio output destination.".into()));
+                return;
+            }
+            let _streams = outputs.iter().map(|(stream, _, _)| stream).collect::<Vec<_>>();
+            let _ = ready_tx.send(Ok(()));
+            let mut sinks: HashMap<String, Vec<Sink>> = HashMap::new();
             let mut muted = false;
+
             while let Ok(command) = receiver.recv() {
                 match command {
                     AudioCommand::Play { id, path, volume, reply } => {
@@ -51,13 +102,18 @@ impl AudioEngine {
                             Err("Emergency mute is active".to_string())
                         } else {
                             (|| {
-                                let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
-                                let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
-                                let sink = Sink::try_new(&handle).map_err(|e| format!("Audio playback failed: {e}"))?;
-                                sink.set_volume(volume.clamp(0.0, 1.5));
-                                sink.append(source);
-                                if let Some(old) = sinks.remove(&id) { old.stop(); }
-                                sinks.insert(id, sink);
+                                let mut next_sinks = Vec::new();
+                                for (_, handle, bus_gain) in &outputs {
+                                    let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
+                                    let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
+                                    let sink = Sink::try_new(handle).map_err(|e| format!("Audio playback failed: {e}"))?;
+                                    sink.set_volume((volume * *bus_gain).clamp(0.0, 1.0));
+                                    sink.append(source);
+                                    next_sinks.push(sink);
+                                }
+                                if next_sinks.is_empty() { return Err("No audio output is active.".into()); }
+                                if let Some(old) = sinks.remove(&id) { for sink in old { sink.stop(); } }
+                                sinks.insert(id, next_sinks);
                                 Ok(())
                             })()
                         };
@@ -66,52 +122,59 @@ impl AudioEngine {
                     AudioCommand::Trigger { id, path, volume, mode, pressed, reply } => {
                         let result = (|| {
                             if mode == "hold" && !pressed {
-                                if let Some(sink) = sinks.remove(&id) { sink.stop(); }
+                                if let Some(active) = sinks.remove(&id) { for sink in active { sink.stop(); } }
                                 return Ok(());
                             }
                             if !pressed { return Ok(()); }
                             if muted { return Err("Emergency mute is active".to_string()); }
 
                             if mode == "toggle" {
-                                if let Some(sink) = sinks.get(&id) {
-                                    if !sink.empty() {
-                                        if sink.is_paused() { sink.play(); } else { sink.pause(); }
+                                if let Some(active) = sinks.get(&id) {
+                                    if active.first().map(|s| !s.empty()).unwrap_or(false) {
+                                        let should_play = active.first().map(|s| s.is_paused()).unwrap_or(false);
+                                        for sink in active { if should_play { sink.play(); } else { sink.pause(); } }
                                         return Ok(());
                                     }
                                 }
                             }
                             if mode == "queue" {
-                                if let Some(sink) = sinks.get(&id) {
-                                    if !sink.empty() {
-                                        let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
-                                        let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
-                                        sink.append(source);
+                                if let Some(active) = sinks.get(&id) {
+                                    if active.first().map(|s| !s.empty()).unwrap_or(false) {
+                                        for sink in active {
+                                            let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
+                                            let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
+                                            sink.append(source);
+                                        }
                                         return Ok(());
                                     }
                                 }
                             }
 
-                            let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
-                            let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
-                            let sink = Sink::try_new(&handle).map_err(|e| format!("Audio playback failed: {e}"))?;
-                            sink.set_volume(volume.clamp(0.0, 1.5));
-                            if mode == "loop" { sink.append(source.repeat_infinite()); }
-                            else { sink.append(source); }
-                            if let Some(old) = sinks.remove(&id) { old.stop(); }
-                            sinks.insert(id, sink);
+                            let mut next_sinks = Vec::new();
+                            for (_, handle, bus_gain) in &outputs {
+                                let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
+                                let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
+                                let sink = Sink::try_new(handle).map_err(|e| format!("Audio playback failed: {e}"))?;
+                                sink.set_volume((volume * *bus_gain).clamp(0.0, 1.0));
+                                if mode == "loop" { sink.append(source.repeat_infinite()); }
+                                else { sink.append(source); }
+                                next_sinks.push(sink);
+                            }
+                            if let Some(old) = sinks.remove(&id) { for sink in old { sink.stop(); } }
+                            sinks.insert(id, next_sinks);
                             Ok(())
                         })();
                         let _ = reply.send(result);
                     }
                     AudioCommand::StopOne(id) => {
-                        if let Some(sink) = sinks.remove(&id) { sink.stop(); }
+                        if let Some(active) = sinks.remove(&id) { for sink in active { sink.stop(); } }
                     }
                     AudioCommand::StopAll => {
-                        for (_, sink) in sinks.drain() { sink.stop(); }
+                        for (_, active) in sinks.drain() { for sink in active { sink.stop(); } }
                     }
                     AudioCommand::SetMuted(value) => {
                         muted = value;
-                        if muted { for (_, sink) in sinks.drain() { sink.stop(); } }
+                        if muted { for (_, active) in sinks.drain() { for sink in active { sink.stop(); } } }
                     }
                 }
             }
@@ -134,17 +197,9 @@ impl AudioEngine {
         reply_rx.recv().map_err(|e| format!("Audio worker did not return trigger status: {e}"))?
     }
 
-    fn stop_one(&self, id: String) {
-        let _ = self.sender.send(AudioCommand::StopOne(id));
-    }
-
-    fn stop_all(&self) {
-        let _ = self.sender.send(AudioCommand::StopAll);
-    }
-
-    fn set_muted(&self, muted: bool) {
-        let _ = self.sender.send(AudioCommand::SetMuted(muted));
-    }
+    fn stop_one(&self, id: String) { let _ = self.sender.send(AudioCommand::StopOne(id)); }
+    fn stop_all(&self) { let _ = self.sender.send(AudioCommand::StopAll); }
+    fn set_muted(&self, muted: bool) { let _ = self.sender.send(AudioCommand::SetMuted(muted)); }
 }
 
 struct AppState {
