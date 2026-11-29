@@ -459,8 +459,10 @@ export function AudioMixerView({
           Mixer Buses & Gain Staging
         </h2>
         <p className="mt-0.5 text-xs text-zinc-400">
-          All bus levels and routing switches persist to SQLite and feed the
-          Milestone 2 Rust CPAL/WASAPI mixer.
+          Current playback uses the selected default Windows output. Master,
+          effects, and personal-output gain affect local playback; independent
+          device buses, virtual-microphone routing, and microphone passthrough
+          are not connected in this build.
         </p>
 
         <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5">
@@ -510,28 +512,12 @@ export function VoiceTriggersView({
             Local Voice Activation
           </h2>
           <p className="mt-1 text-xs text-zinc-400">
-            Voice-trigger preferences are saved locally, but microphone capture and speech recognition are not connected yet. Enabling this preference does not start a listener.
+            Local speech recognition and microphone capture are not implemented yet. Voice activation is unavailable in this build.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            onSaveSettings({
-              ...settings,
-              voice_triggers: {
-                ...settings.voice_triggers,
-                enabled: !settings.voice_triggers.enabled,
-              },
-            })
-          }
-          className={`h-9 rounded-lg px-4 text-xs font-semibold transition ${
-            settings.voice_triggers.enabled
-              ? "bg-[#E11D48] text-white"
-              : "border border-[#2A2E42] bg-[#161925] text-zinc-300"
-          }`}
-        >
-          {settings.voice_triggers.enabled ? "Enabled" : "Disabled"}
-        </button>
+        <span className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-200">
+          Not available yet
+        </span>
       </div>
 
       <div className="grid grid-cols-1 gap-4 pt-2 sm:grid-cols-2">
