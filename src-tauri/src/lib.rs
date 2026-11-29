@@ -903,11 +903,6 @@ fn start_mouse_listener(app: tauri::AppHandle) {
         use rdev::{listen, Button, EventType};
         let callback_app = app.clone();
         if let Err(error) = listen(move |event| {
-            let state = callback_app.state::<AppState>();
-            let enabled = state.db.lock().ok().and_then(|db| {
-                db.query_row("SELECT json_extract(json,'$.hotkeys.enable_mouse_buttons') FROM settings WHERE id=1",[],|r|r.get::<_,bool>(0)).ok()
-            }).unwrap_or(false);
-            if !enabled { return; }
             let (name, pressed) = match event.event_type {
                 EventType::ButtonPress(Button::Middle) => ("Middle Click", true),
                 EventType::ButtonRelease(Button::Middle) => ("Middle Click", false),
@@ -917,6 +912,11 @@ fn start_mouse_listener(app: tauri::AppHandle) {
                 EventType::ButtonRelease(Button::Unknown(2)) => ("Mouse 5", false),
                 _ => return,
             };
+            let state = callback_app.state::<AppState>();
+            let enabled = state.db.lock().ok().and_then(|db| {
+                db.query_row("SELECT json_extract(json,'$.hotkeys.enable_mouse_buttons') FROM settings WHERE id=1",[],|r|r.get::<_,bool>(0)).ok()
+            }).unwrap_or(false);
+            if !enabled { return; }
             trigger_sound_shortcut(&callback_app, name, pressed);
         }) {
             eprintln!("Soundbolt mouse listener stopped: {error:?}");
