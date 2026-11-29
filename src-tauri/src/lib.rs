@@ -380,11 +380,17 @@ fn add_local_sound(input:NewLocalSoundInput,state:State<'_,AppState>,app:tauri::
     let db=state.db.lock().map_err(|e|e.to_string())?;
     if let Some(hotkey) = input.hotkey.as_deref().filter(|value| !value.trim().is_empty()) {
         let duplicate: i64 = db.query_row(
+            "SELECT COUNT(*) FROM sounds WHERE board_id=?1 AND lower(trim(hotkey))=lower(trim(?2))",
+            params![input.board_id,hotkey], |r| r.get(0)
+        ).map_err(|e| e.to_string())?;
+        if duplicate > 0 { return Err(format!("The shortcut {hotkey} is already assigned on this soundboard.")); }
+        let registered_elsewhere: i64 = db.query_row(
             "SELECT COUNT(*) FROM sounds WHERE lower(trim(hotkey))=lower(trim(?1))",
             params![hotkey], |r| r.get(0)
         ).map_err(|e| e.to_string())?;
-        if duplicate > 0 { return Err(format!("The shortcut {hotkey} is already assigned to another sound.")); }
-        app.global_shortcut().register(hotkey).map_err(|e| format!("Could not register sound shortcut {hotkey}: {e}"))?;
+        if registered_elsewhere == 0 {
+            app.global_shortcut().register(hotkey).map_err(|e| format!("Could not register sound shortcut {hotkey}: {e}"))?;
+        }
     }
     db.execute("INSERT INTO sounds(id,board_id,name,category,source_type,source_label,file_path,volume,hotkey,mouse_button,playback_mode,icon_name,created_at) VALUES(?1,?2,?3,?4,'local',?5,?6,?7,?8,?9,?10,?11,?12)",
       params![id,input.board_id,input.name,input.category,label,input.file_path,input.volume,input.hotkey,input.mouse_button,input.playback_mode,input.icon_name,created]).map_err(|e|e.to_string())?;
@@ -394,19 +400,23 @@ fn add_local_sound(input:NewLocalSoundInput,state:State<'_,AppState>,app:tauri::
 #[tauri::command]
 fn update_sound(patch:UpdateSoundInput,state:State<'_,AppState>,app:tauri::AppHandle) -> Result<Value,String> {
     let db=state.db.lock().map_err(|e|e.to_string())?;
-    let old_hotkey: Option<String> = db.query_row("SELECT hotkey FROM sounds WHERE id=?1",params![patch.id],|r|r.get(0)).optional().map_err(|e|e.to_string())?.flatten();
-    if old_hotkey.is_none() && db.query_row("SELECT COUNT(*) FROM sounds WHERE id=?1",params![patch.id],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())? == 0 {
-        return Err("Sound not found".into());
-    }
+    let (old_hotkey, board_id): (Option<String>,String) = db.query_row("SELECT hotkey,board_id FROM sounds WHERE id=?1",params![patch.id],|r|Ok((r.get(0)?,r.get(1)?)))
+        .optional().map_err(|e|e.to_string())?.ok_or_else(||"Sound not found".to_string())?;
     if let Some(next_hotkey) = patch.hotkey.as_ref() {
         if let Some(hotkey) = next_hotkey.as_deref().filter(|value| !value.trim().is_empty()) {
             let duplicate: i64 = db.query_row(
-                "SELECT COUNT(*) FROM sounds WHERE id<>?1 AND lower(trim(hotkey))=lower(trim(?2))",
-                params![patch.id,hotkey], |r| r.get(0)
+                "SELECT COUNT(*) FROM sounds WHERE id<>?1 AND board_id=?2 AND lower(trim(hotkey))=lower(trim(?3))",
+                params![patch.id,board_id,hotkey], |r| r.get(0)
             ).map_err(|e|e.to_string())?;
             if duplicate > 0 { return Err(format!("The shortcut {hotkey} is already assigned to another sound.")); }
             if old_hotkey.as_deref().map(normalize_shortcut) != Some(normalize_shortcut(hotkey)) {
-                app.global_shortcut().register(hotkey).map_err(|e| format!("Could not register sound shortcut {hotkey}: {e}"))?;
+                let already_registered: i64 = db.query_row(
+                    "SELECT COUNT(*) FROM sounds WHERE lower(trim(hotkey))=lower(trim(?1)) AND id<>?2",
+                    params![hotkey,patch.id], |r|r.get(0)
+                ).map_err(|e|e.to_string())?;
+                if already_registered == 0 {
+                    app.global_shortcut().register(hotkey).map_err(|e| format!("Could not register sound shortcut {hotkey}: {e}"))?;
+                }
             }
         }
     }
@@ -423,7 +433,7 @@ fn update_sound(patch:UpdateSoundInput,state:State<'_,AppState>,app:tauri::AppHa
     if let Some(old) = old_hotkey {
         let next = updated.get("hotkey").and_then(Value::as_str);
         if next.map(normalize_shortcut) != Some(normalize_shortcut(&old)) {
-            let still_used: i64 = db.query_row("SELECT COUNT(*) FROM sounds WHERE lower(trim(hotkey))=lower(trim(?1))",params![old],|r|r.get(0)).map_err(|e|e.to_string())?;
+            let still_used: i64 = db.query_row("SELECT COUNT(*) FROM sounds WHERE lower(trim(hotkey))=lower(trim(?1)) AND id<>?2",params![old,patch.id],|r|r.get(0)).map_err(|e|e.to_string())?;
             if still_used == 0 { let _ = app.global_shortcut().unregister(old.as_str()); }
         }
     }
