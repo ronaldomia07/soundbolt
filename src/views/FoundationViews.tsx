@@ -566,7 +566,7 @@ export function VoiceTriggersView({
             Local Voice Activation
           </h2>
           <p className="mt-1 text-xs text-zinc-400">
-            Local speech recognition and microphone capture are not implemented yet. Voice activation is unavailable in this build.
+            Local speech recognition and phrase-to-sound matching are not implemented. Microphone capture is available for virtual-mic passthrough, but it does not listen for voice commands. These controls are saved preferences only.
           </p>
         </div>
         <span className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-200">
