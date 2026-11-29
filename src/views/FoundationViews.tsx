@@ -31,7 +31,7 @@ export function OnlineLibraryView({
     {
       name: "Myinstants",
       enabled: settings.online_libraries.myinstants_enabled,
-      status: "Provider adapter scheduled for Milestone 4",
+      status: "Not connected — provider search and import are not available yet",
     },
     {
       name: "Voicy",
@@ -55,10 +55,7 @@ export function OnlineLibraryView({
               Online Sound Libraries
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-zinc-400">
-              Soundbolt’s provider architecture is configured for Myinstants,
-              Voicy, and 101Soundboards with Terms-of-Service compliance,
-              streaming playback, and graceful fallback when a provider is
-              unavailable. Provider adapters activate in Milestone 4.
+              Provider preferences are saved, but the provider adapters are not implemented yet. No online search, streaming, or downloads are performed from this screen.
             </p>
           </div>
         </div>
@@ -79,7 +76,7 @@ export function OnlineLibraryView({
                     : "bg-zinc-800 text-zinc-400"
                 }`}
               >
-                {p.enabled ? "Enabled" : "Disabled"}
+                {p.enabled ? "Preference on" : "Preference off"}
               </span>
             </div>
             <p className="mt-2 text-xs text-zinc-400">{p.status}</p>
@@ -513,8 +510,7 @@ export function VoiceTriggersView({
             Local Voice Activation
           </h2>
           <p className="mt-1 text-xs text-zinc-400">
-            Voice recognition is optional, runs locally for privacy, and stays
-            disabled until enabled here (Milestone 6).
+            Voice-trigger preferences are saved locally, but microphone capture and speech recognition are not connected yet. Enabling this preference does not start a listener.
           </p>
         </div>
         <button
