@@ -1065,9 +1065,8 @@ fn fade_out_gain(frame: usize, frame_count: usize, fade_out_frames: usize) -> f6
         return 0.0;
     }
     let fade_start = frame_count.saturating_sub(fade_out_frames);
-    (frame_count.saturating_sub(1 + frame)) as f64 / (fade_out_frames - 1) as f64
-        .max(0.0)
-        .min(1.0)
+    let remaining = frame_count.saturating_sub(frame.saturating_add(1)) as f64;
+    (remaining / (fade_out_frames - 1) as f64).clamp(0.0, 1.0)
 }
 
 fn edit_wav(input: EditWavInput) -> Result<String,String> {
