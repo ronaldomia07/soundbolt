@@ -142,11 +142,31 @@ where
 }
 
 fn push_microphone_samples(buffer: &Arc<Mutex<VecDeque<f32>>>, samples: &[f32], channels: usize, max_samples: usize, gate_enabled: bool, gate_threshold: f32) {
+    push_microphone_samples_converted(buffer, samples, channels, max_samples, gate_enabled, gate_threshold, |sample| sample);
+}
+
+// Convert directly inside the capture callback. Avoid allocating a temporary
+// Vec for integer device formats, which can otherwise add avoidable callback jitter.
+fn push_microphone_samples_converted<T: Copy>(
+    buffer: &Arc<Mutex<VecDeque<f32>>>,
+    samples: &[T],
+    channels: usize,
+    max_samples: usize,
+    gate_enabled: bool,
+    gate_threshold: f32,
+    mut convert: impl FnMut(T) -> f32,
+) {
     if let Ok(mut queue) = buffer.lock() {
         for frame in samples.chunks(channels.max(1)) {
-            let mono = frame.iter().copied().sum::<f32>() / frame.len().max(1) as f32;
+            let mut sum = 0.0_f32;
+            let mut count = 0usize;
+            for sample in frame {
+                sum += convert(*sample);
+                count += 1;
+            }
+            let mono = sum / count.max(1) as f32;
             let gated = if gate_enabled && mono.abs() < gate_threshold { 0.0 } else { mono };
-            queue.push_back(gated.clamp(-1.0,1.0));
+            queue.push_back(gated.clamp(-1.0, 1.0));
         }
         while queue.len() > max_samples { queue.pop_front(); }
     }
@@ -267,15 +287,13 @@ impl AudioEngine {
                     cpal::SampleFormat::I16 => {
                         let callback_buffer = buffer.clone();
                         input_device.build_input_stream(&stream_config, move |data: &[i16], _| {
-                            let converted = data.iter().map(|v| *v as f32 / 32768.0).collect::<Vec<_>>();
-                            push_microphone_samples(&callback_buffer,&converted,channels,max_samples,gate_enabled,gate_threshold);
+                            push_microphone_samples_converted(&callback_buffer,data,channels,max_samples,gate_enabled,gate_threshold,|value| value as f32 / 32768.0);
                         }, move |e| eprintln!("Soundbolt microphone input: {e}"), None)
                     }
                     cpal::SampleFormat::U16 => {
                         let callback_buffer = buffer.clone();
                         input_device.build_input_stream(&stream_config, move |data: &[u16], _| {
-                            let converted = data.iter().map(|v| (*v as f32 - 32768.0) / 32768.0).collect::<Vec<_>>();
-                            push_microphone_samples(&callback_buffer,&converted,channels,max_samples,gate_enabled,gate_threshold);
+                            push_microphone_samples_converted(&callback_buffer,data,channels,max_samples,gate_enabled,gate_threshold,|value| (value as f32 - 32768.0) / 32768.0);
                         }, move |e| eprintln!("Soundbolt microphone input: {e}"), None)
                     }
                     format => {
@@ -1581,6 +1599,14 @@ mod microphone_buffer_tests {
         push_microphone_samples(&buffer, &[0.1, 0.2, 0.3, 0.4], 1, 2, false, 0.0);
         let captured = buffer.lock().unwrap().iter().copied().collect::<Vec<_>>();
         assert_eq!(captured, vec![0.3, 0.4]);
+    }
+
+    #[test]
+    fn microphone_capture_converts_integer_samples_without_intermediate_buffer() {
+        let buffer = Arc::new(Mutex::new(VecDeque::new()));
+        push_microphone_samples_converted(&buffer, &[0_i16, 16384, -16384], 1, 16, false, 0.0, |value| value as f32 / 32768.0);
+        let captured = buffer.lock().unwrap().iter().copied().collect::<Vec<_>>();
+        assert_eq!(captured, vec![0.0, 0.5, -0.5]);
     }
 
     #[test]
