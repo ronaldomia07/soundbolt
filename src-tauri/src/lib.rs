@@ -328,6 +328,26 @@ fn row_sound(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 }
 
 #[tauri::command]
+fn get_audio_devices() -> Result<Vec<Value>,String> {
+    use cpal::traits::{DeviceTrait,HostTrait};
+    let host = cpal::default_host();
+    let default_output = host.default_output_device().and_then(|d|d.name().ok());
+    let default_input = host.default_input_device().and_then(|d|d.name().ok());
+    let mut devices = Vec::new();
+    for device in host.output_devices().map_err(|e|format!("Could not enumerate playback devices: {e}"))? {
+        if let Ok(name) = device.name() {
+            devices.push(json!({"name":name,"direction":"output","is_default":default_output.as_deref()==Some(name.as_str())}));
+        }
+    }
+    for device in host.input_devices().map_err(|e|format!("Could not enumerate microphone devices: {e}"))? {
+        if let Ok(name) = device.name() {
+            devices.push(json!({"name":name,"direction":"input","is_default":default_input.as_deref()==Some(name.as_str())}));
+        }
+    }
+    Ok(devices)
+}
+
+#[tauri::command]
 fn get_runtime_info(state: State<'_, AppState>, app: tauri::AppHandle) -> Value {
     let hotkey_statuses = [
         ("toggle_window", "Ctrl+Shift+S", "CTRL+SHIFT+S"),
@@ -914,7 +934,7 @@ pub fn run() {
         }
       })
       .invoke_handler(tauri::generate_handler![
-        get_runtime_info,get_settings,update_settings,reset_settings,export_settings_json,import_settings_json,
+        get_runtime_info,get_audio_devices,get_settings,update_settings,reset_settings,export_settings_json,import_settings_json,
         set_emergency_mute,hide_to_tray,quit_app,get_soundboards,create_soundboard,get_sounds,add_local_sound,
         update_sound,delete_sound,play_sound,stop_sound,stop_all_sounds,get_game_profiles,activate_game_profile,create_game_profile,delete_game_profile,edit_wav
       ])
