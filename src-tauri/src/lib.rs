@@ -81,7 +81,7 @@ struct AudioEngine {
 }
 
 impl AudioEngine {
-    fn new(config: AudioRoutingConfig) -> Result<Self, String> {
+    fn new(config: AudioRoutingConfig, initially_muted: bool) -> Result<Self, String> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         let (sender, receiver) = mpsc::channel::<AudioCommand>();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
@@ -188,7 +188,7 @@ impl AudioEngine {
                 if let Some(handle) = virtual_handle {
                     match Sink::try_new(handle) {
                         Ok(sink) => {
-                            sink.set_volume(config.microphone_gain.clamp(0.0,1.0));
+                            sink.set_volume(if initially_muted { 0.0 } else { config.microphone_gain.clamp(0.0,1.0) });
                             sink.append(MicrophoneSource { buffer, sample_rate });
                             mic_sink = Some(sink);
                             mic_stream = Some(input_stream);
@@ -200,7 +200,7 @@ impl AudioEngine {
             let _mic_stream = mic_stream;
             let _ = ready_tx.send(Ok(()));
             let mut sinks: HashMap<String, ActivePlayback> = HashMap::new();
-            let mut muted = false;
+            let mut muted = initially_muted;
             let mut current_microphone_gain = config.microphone_gain;
 
             while let Ok(command) = receiver.recv() {
@@ -540,7 +540,8 @@ fn update_settings(settings: Value, state: State<'_, AppState>, app: tauri::AppH
         if device_config_changed {
             *audio = None;
             if new_config.route_to_virtual && new_config.microphone_enabled {
-                match AudioEngine::new(new_config.clone()) {
+                let initially_muted = state.emergency_muted.lock().map(|value|*value).unwrap_or(false);
+                match AudioEngine::new(new_config.clone(),initially_muted) {
                     Ok(engine) => *audio = Some(engine),
                     Err(error) => eprintln!("Soundbolt microphone passthrough: {error}"),
                 }
@@ -707,12 +708,13 @@ fn delete_sound(id:String,state:State<'_,AppState>,app:tauri::AppHandle) -> Resu
 
 #[tauri::command]
 fn play_sound(id:String,state:State<'_,AppState>) -> Result<(),String> {
+    if state.emergency_muted.lock().map(|value|*value).unwrap_or(false) { return Err("Emergency mute is active".into()); }
     let (path,volume,config):(String,f32,AudioRoutingConfig)={let db=state.db.lock().map_err(|e|e.to_string())?;
       let (path,volume):(String,f64)=db.query_row("SELECT file_path,volume FROM sounds WHERE id=?1",params![id],|r|Ok((r.get::<_,Option<String>>(0)?.unwrap_or_default(),r.get(1)?))).map_err(|e|e.to_string())?;
       (path,volume as f32,audio_routing_config(&db))};
     if path.is_empty(){return Err("This sound has no local audio file.".into());}
     let mut guard=state.audio.lock().map_err(|e|e.to_string())?;
-    if guard.is_none(){*guard=Some(AudioEngine::new(config)?);}
+    if guard.is_none(){*guard=Some(AudioEngine::new(config,false)?);}
     let engine=guard.as_mut().unwrap();
     engine.play(id.clone(),PathBuf::from(path),volume)?;
     let db=state.db.lock().map_err(|e|e.to_string())?;
@@ -815,6 +817,7 @@ fn normalize_shortcut(value: &str) -> String {
 
 fn trigger_sound_shortcut(app: &tauri::AppHandle, shortcut: &str, pressed: bool) {
     let state = app.state::<AppState>();
+    if state.emergency_muted.lock().map(|value|*value).unwrap_or(false) { return; }
     let sound = {
         let db = match state.db.lock() { Ok(db) => db, Err(_) => return };
         let active_board: String = match db.query_row("SELECT json_extract(json,'$.general.active_board_id') FROM settings WHERE id=1",[],|r|r.get(0)) {
@@ -841,7 +844,7 @@ fn trigger_sound_shortcut(app: &tauri::AppHandle, shortcut: &str, pressed: bool)
     if path.is_empty() { return; }
     let mut audio = match state.audio.lock() { Ok(audio) => audio, Err(_) => return };
     if audio.is_none() {
-        match AudioEngine::new(config) { Ok(engine) => *audio = Some(engine), Err(error) => { eprintln!("Soundbolt audio: {error}"); return; } }
+        match AudioEngine::new(config,false) { Ok(engine) => *audio = Some(engine), Err(error) => { eprintln!("Soundbolt audio: {error}"); return; } }
     }
     if let Some(engine) = audio.as_mut() {
         if let Err(error) = engine.trigger(id.clone(), PathBuf::from(path), volume, mode.clone(), pressed) {
@@ -1111,7 +1114,7 @@ pub fn run() {
             let state = app.state::<AppState>();
             let config = state.db.lock().ok().map(|db|audio_routing_config(&db));
             if let Some(config) = config.filter(|config|config.route_to_virtual && config.microphone_enabled) {
-                match AudioEngine::new(config) {
+                match AudioEngine::new(config,false) {
                     Ok(engine) => if let Ok(mut audio) = state.audio.lock() { *audio = Some(engine); },
                     Err(error) => eprintln!("Soundbolt startup microphone passthrough: {error}"),
                 }
