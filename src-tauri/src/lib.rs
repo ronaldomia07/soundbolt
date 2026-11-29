@@ -391,9 +391,7 @@ fn default_settings() -> Value {
 
 fn now() -> String { Utc::now().to_rfc3339() }
 
-fn audio_routing_config(db: &Connection) -> AudioRoutingConfig {
-    let raw = db.query_row("SELECT json FROM settings WHERE id=1", [], |r| r.get::<_,String>(0)).unwrap_or_default();
-    let settings: Value = serde_json::from_str(&raw).unwrap_or_default();
+fn audio_routing_config_from_settings(settings: &Value) -> AudioRoutingConfig {
     let master = settings.pointer("/audio/master_volume").and_then(Value::as_f64).unwrap_or(90.0) / 100.0;
     let effects = settings.pointer("/audio/sound_effects_volume").and_then(Value::as_f64).unwrap_or(85.0) / 100.0;
     let personal = settings.pointer("/audio/personal_output_volume").and_then(Value::as_f64).unwrap_or(85.0) / 100.0;
@@ -409,6 +407,12 @@ fn audio_routing_config(db: &Connection) -> AudioRoutingConfig {
         microphone_enabled: settings.pointer("/microphone/passthrough_enabled").and_then(Value::as_bool).unwrap_or(false),
         microphone_gain: settings.pointer("/microphone/real_mic_volume").and_then(Value::as_f64).unwrap_or(95.0).clamp(0.0,100.0) as f32 / 100.0,
     }
+}
+
+fn audio_routing_config(db: &Connection) -> AudioRoutingConfig {
+    let raw = db.query_row("SELECT json FROM settings WHERE id=1", [], |r| r.get::<_,String>(0)).unwrap_or_default();
+    let settings: Value = serde_json::from_str(&raw).unwrap_or_default();
+    audio_routing_config_from_settings(&settings)
 }
 
 fn init_database(path: &PathBuf) -> Result<Connection, String> {
@@ -499,9 +503,25 @@ fn get_settings(state: State<'_, AppState>) -> Result<Value,String> {
 #[tauri::command]
 fn update_settings(settings: Value, state: State<'_, AppState>, app: tauri::AppHandle) -> Result<Value,String> {
     let db=state.db.lock().map_err(|e|e.to_string())?;
+    let old_raw: String = db.query_row("SELECT json FROM settings WHERE id=1",[],|r|r.get(0)).unwrap_or_default();
+    let old_settings: Value = serde_json::from_str(&old_raw).unwrap_or_default();
+    let old_config = audio_routing_config_from_settings(&old_settings);
     db.execute("INSERT INTO settings(id,json) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET json=excluded.json",params![settings.to_string()]).map_err(|e|e.to_string())?;
+    let new_config = audio_routing_config_from_settings(&settings);
     drop(db);
-    if let Ok(mut audio) = state.audio.lock() { *audio = None; }
+    let device_config_changed = old_config.personal_device != new_config.personal_device
+        || old_config.virtual_device != new_config.virtual_device
+        || old_config.route_to_personal != new_config.route_to_personal
+        || old_config.route_to_virtual != new_config.route_to_virtual
+        || old_config.microphone_device != new_config.microphone_device
+        || old_config.microphone_enabled != new_config.microphone_enabled;
+    if let Ok(mut audio) = state.audio.lock() {
+        if device_config_changed {
+            *audio = None;
+        } else if let Some(engine) = audio.as_ref() {
+            engine.update_gains(new_config.personal_gain,new_config.virtual_gain,new_config.microphone_gain);
+        }
+    }
     let launch = settings.pointer("/general/launch_on_startup").and_then(Value::as_bool).unwrap_or(false);
     if launch { app.autolaunch().enable().map_err(|e|e.to_string())?; }
     else { app.autolaunch().disable().map_err(|e|e.to_string())?; }
