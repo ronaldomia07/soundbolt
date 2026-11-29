@@ -212,3 +212,9 @@ export interface GameProfile {
   is_active: boolean;
   created_at: string;
 }
+
+export interface AudioDevice {
+  name: string;
+  direction: "input" | "output";
+  is_default: boolean;
+}
