@@ -175,6 +175,7 @@ impl AudioEngine {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         let (sender, receiver) = mpsc::channel::<AudioCommand>();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
+        let engine_config = config.clone();
         std::thread::Builder::new().name("soundbolt-audio".into()).spawn(move || {
             let host = cpal::default_host();
             let mut outputs: Vec<(OutputStream, rodio::OutputStreamHandle, f32, bool)> = Vec::new();
@@ -427,7 +428,7 @@ impl AudioEngine {
             }
         }).map_err(|e| format!("Could not start audio worker: {e}"))?;
         ready_rx.recv().map_err(|e| format!("Audio worker stopped during startup: {e}"))??;
-        Ok(Self { sender, config, initially_muted })
+        Ok(Self { sender, config: engine_config, initially_muted })
     }
 
     fn reconnect(&mut self) -> Result<(), String> {
