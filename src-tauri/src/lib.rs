@@ -536,11 +536,11 @@ fn update_settings(settings: Value, state: State<'_, AppState>, app: tauri::AppH
         || old_config.microphone_enabled != new_config.microphone_enabled
         || old_config.noise_gate_enabled != new_config.noise_gate_enabled
         || (old_config.noise_gate_threshold - new_config.noise_gate_threshold).abs() > f32::EPSILON;
+    let initially_muted = state.emergency_muted.lock().map(|value|*value).unwrap_or(false);
     if let Ok(mut audio) = state.audio.lock() {
         if device_config_changed {
             *audio = None;
             if new_config.route_to_virtual && new_config.microphone_enabled {
-                let initially_muted = state.emergency_muted.lock().map(|value|*value).unwrap_or(false);
                 match AudioEngine::new(new_config.clone(),initially_muted) {
                     Ok(engine) => *audio = Some(engine),
                     Err(error) => eprintln!("Soundbolt microphone passthrough: {error}"),
