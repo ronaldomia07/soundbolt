@@ -17,19 +17,19 @@ This repository contains the Soundbolt dashboard and the first native desktop-ru
 - Game-profile creation/deletion, manual activation and optional process-name detection
 - Non-destructive WAV editor for 16-bit PCM WAV: trim, fade in/out and peak normalization
 - Settings import/export, installed/portable data-directory selection
-- Windows CI workflow for frontend and native build verification
+- Windows CI workflow for frontend, native executable, NSIS/MSI installer and portable ZIP build verification
 
 ### Still not implemented / not verified
 - Dual simultaneous playback buses (headphones + virtual microphone)
 - Real microphone capture, passthrough, mixing, noise gate and limiter
-- Per-sound global hotkey registration, hold/toggle/loop/queue playback modes and mouse side buttons
+- Mouse side-button bindings (keyboard hotkeys and tap/hold/toggle/loop/queue modes are implemented on the feature branch; Windows CI verification is pending)
 - Audio output device selection and automatic device reconnection
 - Myinstants, Voicy and 101Soundboards provider adapters
 - Local speech recognition and voice-trigger execution
 - Full editor support for MP3/OGG/FLAC/M4A, waveform preview, pitch and speed processing
-- Production installer and portable package validation on clean Windows machines
+- Clean-machine installer/portable package validation and release signing
 
-A screen, saved setting, or control is not proof that a service is active. The items above distinguish implemented behavior from the remaining roadmap. The native Windows build must pass CI before this branch is considered build-verified.
+A screen, saved setting, or control is not proof that a service is active. The items above distinguish implemented behavior from the remaining roadmap. The native Windows build and installer/portable packaging must pass CI before this branch is considered release-verified.
 
 ## Requirements
 
