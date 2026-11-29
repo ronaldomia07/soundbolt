@@ -19,34 +19,74 @@ use sysinfo::{ProcessesToUpdate, System};
 use std::collections::HashSet;
 use std::time::Duration;
 
+enum AudioCommand {
+    Play { id: String, path: PathBuf, volume: f32, reply: mpsc::SyncSender<Result<(), String>> },
+    StopAll,
+    SetMuted(bool),
+}
+
 struct AudioEngine {
-    _stream: OutputStream,
-    handle: OutputStreamHandle,
-    sinks: HashMap<String, Sink>,
-    muted: bool,
+    sender: mpsc::Sender<AudioCommand>,
 }
 
 impl AudioEngine {
     fn new() -> Result<Self, String> {
-        let (stream, handle) = OutputStream::try_default()
-            .map_err(|e| format!("Could not initialize Windows audio output: {e}"))?;
-        Ok(Self { _stream: stream, handle, sinks: HashMap::new(), muted: false })
+        let (sender, receiver) = mpsc::channel::<AudioCommand>();
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
+        std::thread::Builder::new().name("soundbolt-audio".into()).spawn(move || {
+            let (stream, handle) = match OutputStream::try_default() {
+                Ok(output) => { let _ = ready_tx.send(Ok(())); output }
+                Err(error) => { let _ = ready_tx.send(Err(format!("Could not initialize Windows audio output: {error}"))); return; }
+            };
+            let _stream = stream;
+            let mut sinks: HashMap<String, Sink> = HashMap::new();
+            let mut muted = false;
+            while let Ok(command) = receiver.recv() {
+                match command {
+                    AudioCommand::Play { id, path, volume, reply } => {
+                        let result = if muted {
+                            Err("Emergency mute is active".to_string())
+                        } else {
+                            (|| {
+                                let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
+                                let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
+                                let sink = Sink::try_new(&handle).map_err(|e| format!("Audio playback failed: {e}"))?;
+                                sink.set_volume(volume.clamp(0.0, 1.5));
+                                sink.append(source);
+                                if let Some(old) = sinks.remove(&id) { old.stop(); }
+                                sinks.insert(id, sink);
+                                Ok(())
+                            })()
+                        };
+                        let _ = reply.send(result);
+                    }
+                    AudioCommand::StopAll => {
+                        for (_, sink) in sinks.drain() { sink.stop(); }
+                    }
+                    AudioCommand::SetMuted(value) => {
+                        muted = value;
+                        if muted { for (_, sink) in sinks.drain() { sink.stop(); } }
+                    }
+                }
+            }
+        }).map_err(|e| format!("Could not start audio worker: {e}"))?;
+        ready_rx.recv().map_err(|e| format!("Audio worker stopped during startup: {e}"))??;
+        Ok(Self { sender })
     }
 
-    fn play(&mut self, id: String, path: PathBuf, volume: f32) -> Result<(), String> {
-        if self.muted { return Err("Emergency mute is active".into()); }
-        let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
-        let source = Decoder::new(BufReader::new(file))
-            .map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
-        let sink = Sink::try_new(&self.handle).map_err(|e| format!("Audio playback failed: {e}"))?;
-        sink.set_volume(volume.clamp(0.0, 1.5));
-        sink.append(source);
-        self.sinks.insert(id, sink);
-        Ok(())
+    fn play(&self, id: String, path: PathBuf, volume: f32) -> Result<(), String> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.sender.send(AudioCommand::Play { id, path, volume, reply: reply_tx })
+            .map_err(|e| format!("Audio worker unavailable: {e}"))?;
+        reply_rx.recv().map_err(|e| format!("Audio worker did not return playback status: {e}"))?
     }
 
-    fn stop_all(&mut self) {
-        for (_, sink) in self.sinks.drain() { sink.stop(); }
+    fn stop_all(&self) {
+        let _ = self.sender.send(AudioCommand::StopAll);
+    }
+
+    fn set_muted(&self, muted: bool) {
+        let _ = self.sender.send(AudioCommand::SetMuted(muted));
     }
 }
 
@@ -198,7 +238,7 @@ fn import_settings_json(json: String, state: State<'_, AppState>) -> Result<Valu
 #[tauri::command]
 fn set_emergency_mute(muted: bool, state: State<'_, AppState>, app: tauri::AppHandle) -> Result<bool,String> {
     *state.emergency_muted.lock().map_err(|e|e.to_string())?=muted;
-    if let Ok(mut audio)=state.audio.lock() { if let Some(engine)=audio.as_mut() { engine.muted=muted; if muted { engine.stop_all(); } } }
+    if let Ok(mut audio)=state.audio.lock() { if let Some(engine)=audio.as_mut() { engine.set_muted(muted); } }
     app.emit("soundbolt://emergency-mute",muted).ok();
     Ok(muted)
 }
@@ -347,8 +387,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                     *muted = !*muted;
                     if let Ok(mut audio) = state.audio.lock() {
                         if let Some(engine) = audio.as_mut() {
-                            engine.muted = *muted;
-                            if *muted { engine.stop_all(); }
+                            engine.set_muted(*muted);
                         }
                     }
                     let _ = app.emit("soundbolt://emergency-mute", *muted);
@@ -461,8 +500,7 @@ pub fn run() {
                     *muted = !*muted;
                     if let Ok(mut audio) = state.audio.lock() {
                         if let Some(engine) = audio.as_mut() {
-                            engine.muted = *muted;
-                            if *muted { engine.stop_all(); }
+                            engine.set_muted(*muted);
                         }
                     }
                     let _ = app.emit("soundbolt://emergency-mute", *muted);
