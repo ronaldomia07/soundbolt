@@ -28,7 +28,10 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
     "category": "Utility",
     "shortDescription": "A powerful Windows soundboard and audio utility",
     "longDescription": "Soundbolt is a customizable soundboard with local audio playback, profiles, and audio routing features.",
@@ -36,6 +39,9 @@
       "nsis": {
         "displayLanguageSelector": false
       }
-    }
+    },
+    "icon": [
+      "icons/icon.ico"
+    ]
   }
 }

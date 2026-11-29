@@ -11,6 +11,9 @@ use std::{
     sync::Mutex,
 };
 use tauri::{Emitter, Manager, State};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use uuid::Uuid;
 
 struct AudioEngine {
@@ -297,11 +300,101 @@ fn activate_game_profile(profile_id:String,state:State<'_,AppState>) -> Result<V
     get_game_profiles(state)
 }
 
+
+fn stop_audio_state(state: &AppState) {
+    if let Ok(mut audio) = state.audio.lock() {
+        if let Some(engine) = audio.as_mut() { engine.stop_all(); }
+    }
+}
+
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Open Soundbolt", true, None::<&str>)?;
+    let stop = MenuItem::with_id(app, "stop", "Stop all sounds", true, None::<&str>)?;
+    let mute = MenuItem::with_id(app, "mute", "Emergency mute", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Soundbolt", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &stop, &mute, &quit])?;
+    let tray = TrayIconBuilder::new()
+        .menu(&menu)
+        .tooltip("Soundbolt")
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+            "stop" => {
+                let state = app.state::<AppState>();
+                stop_audio_state(&state);
+                let _ = app.emit("soundbolt://stop-all", ());
+            }
+            "mute" => {
+                let state = app.state::<AppState>();
+                if let Ok(mut muted) = state.emergency_muted.lock() {
+                    *muted = !*muted;
+                    if let Ok(mut audio) = state.audio.lock() {
+                        if let Some(engine) = audio.as_mut() {
+                            engine.muted = *muted;
+                            if *muted { engine.stop_all(); }
+                        }
+                    }
+                    let _ = app.emit("soundbolt://emergency-mute", *muted);
+                }
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray.icon(icon.clone()).build(app)?;
+    } else {
+        tray.build(app)?;
+    }
+    Ok(())
+}
+
+fn register_default_shortcuts(app: &tauri::App) {
+    for shortcut in ["CTRL+SHIFT+S", "CTRL+SHIFT+X", "CTRL+SHIFT+M"] {
+        if let Err(error) = app.global_shortcut().register(shortcut) {
+            eprintln!("Soundbolt: could not register {shortcut}: {error}");
+        }
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
       .plugin(tauri_plugin_dialog::init())
       .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-      .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+      .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, shortcut, event| {
+        if event.state() != ShortcutState::Pressed { return; }
+        let key = shortcut.to_string().to_ascii_lowercase().replace(' ', "");
+        match key.as_str() {
+            "ctrl+shift+s" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    if window.is_visible().unwrap_or(false) { let _ = window.hide(); }
+                    else { let _ = window.show(); let _ = window.set_focus(); }
+                }
+            }
+            "ctrl+shift+x" => {
+                let state = app.state::<AppState>();
+                stop_audio_state(&state);
+                let _ = app.emit("soundbolt://stop-all", ());
+            }
+            "ctrl+shift+m" => {
+                let state = app.state::<AppState>();
+                if let Ok(mut muted) = state.emergency_muted.lock() {
+                    *muted = !*muted;
+                    if let Ok(mut audio) = state.audio.lock() {
+                        if let Some(engine) = audio.as_mut() {
+                            engine.muted = *muted;
+                            if *muted { engine.stop_all(); }
+                        }
+                    }
+                    let _ = app.emit("soundbolt://emergency-mute", *muted);
+                }
+            }
+            _ => {}
+        }
+      }).build())
       .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| { if let Some(w)=app.get_webview_window("main"){let _=w.show();let _=w.set_focus();} }))
       .setup(|app| {
         let portable=std::env::args().any(|a|a=="--portable") || std::env::current_exe().ok().and_then(|p|p.parent().map(|p|p.join("soundbolt.portable"))).map(|p|p.exists()).unwrap_or(false);
@@ -309,7 +402,24 @@ pub fn run() {
         fs::create_dir_all(&data_dir)?;
         let db=init_database(&data_dir.join("soundbolt.db")).map_err(std::io::Error::other)?;
         app.manage(AppState{db:Mutex::new(db),audio:Mutex::new(None),data_dir,emergency_muted:Mutex::new(false),portable});
+        build_tray(app)?;
+        register_default_shortcuts(app);
         Ok(())
+      })
+      .on_window_event(|window, event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            let should_hide = window.app_handle().try_state::<AppState>()
+                .and_then(|state| state.db.lock().ok().and_then(|db| {
+                    db.query_row("SELECT json FROM settings WHERE id=1", [], |r| r.get::<_, String>(0)).ok()
+                }))
+                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                .and_then(|v| v.pointer("/general/minimize_to_tray_on_close").and_then(Value::as_bool))
+                .unwrap_or(true);
+            if should_hide {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        }
       })
       .invoke_handler(tauri::generate_handler![
         get_runtime_info,get_settings,update_settings,reset_settings,export_settings_json,import_settings_json,
