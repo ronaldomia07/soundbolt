@@ -124,13 +124,22 @@ impl AudioEngine {
 
             if config.route_to_virtual {
                 let device = host.output_devices().ok().and_then(|devices| devices.into_iter().find(|d| d.name().ok().as_deref() == Some(config.virtual_device.as_str())));
-                if let Some(device) = device {
-                    match OutputStream::try_from_device(&device) {
-                        Ok((stream, handle)) => outputs.push((stream, handle, config.virtual_gain, true)),
-                        Err(error) => eprintln!("Soundbolt virtual output unavailable '{}': {error}", config.virtual_device),
+                let Some(device) = device else {
+                    let _ = ready_tx.send(Err(format!(
+                        "Virtual audio output '{}' was not found. Connect the selected device or install/configure a compatible virtual audio driver (for example, VB-CABLE).",
+                        config.virtual_device
+                    )));
+                    return;
+                };
+                match OutputStream::try_from_device(&device) {
+                    Ok((stream, handle)) => outputs.push((stream, handle, config.virtual_gain, true)),
+                    Err(error) => {
+                        let _ = ready_tx.send(Err(format!(
+                            "Could not open virtual audio output '{}': {error}",
+                            config.virtual_device
+                        )));
+                        return;
                     }
-                } else {
-                    eprintln!("Soundbolt virtual microphone playback endpoint '{}' was not found. Install/configure VB-CABLE or select a compatible virtual device.", config.virtual_device);
                 }
             }
 
