@@ -1,0 +1,321 @@
+use chrono::Utc;
+use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    fs::{self, File},
+    io::BufReader,
+    path::PathBuf,
+    sync::Mutex,
+};
+use tauri::{Emitter, Manager, State};
+use uuid::Uuid;
+
+struct AudioEngine {
+    _stream: OutputStream,
+    handle: OutputStreamHandle,
+    sinks: HashMap<String, Sink>,
+    muted: bool,
+}
+
+impl AudioEngine {
+    fn new() -> Result<Self, String> {
+        let (stream, handle) = OutputStream::try_default()
+            .map_err(|e| format!("Could not initialize Windows audio output: {e}"))?;
+        Ok(Self { _stream: stream, handle, sinks: HashMap::new(), muted: false })
+    }
+
+    fn play(&mut self, id: String, path: PathBuf, volume: f32) -> Result<(), String> {
+        if self.muted { return Err("Emergency mute is active".into()); }
+        let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
+        let source = Decoder::new(BufReader::new(file))
+            .map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
+        let sink = Sink::try_new(&self.handle).map_err(|e| format!("Audio playback failed: {e}"))?;
+        sink.set_volume(volume.clamp(0.0, 1.5));
+        sink.append(source);
+        self.sinks.insert(id, sink);
+        Ok(())
+    }
+
+    fn stop_all(&mut self) {
+        for (_, sink) in self.sinks.drain() { sink.stop(); }
+    }
+}
+
+struct AppState {
+    db: Mutex<Connection>,
+    audio: Mutex<Option<AudioEngine>>,
+    data_dir: PathBuf,
+    emergency_muted: Mutex<bool>,
+    portable: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct NewLocalSoundInput {
+    board_id: String,
+    name: String,
+    category: String,
+    file_path: String,
+    hotkey: Option<String>,
+    mouse_button: Option<String>,
+    playback_mode: String,
+    volume: f64,
+    icon_name: String,
+}
+
+#[derive(Deserialize)]
+struct UpdateSoundInput {
+    id: String,
+    name: Option<String>,
+    category: Option<String>,
+    volume: Option<f64>,
+    hotkey: Option<Option<String>>,
+    mouse_button: Option<Option<String>>,
+    playback_mode: Option<String>,
+    is_favorite: Option<bool>,
+}
+
+fn default_settings() -> Value {
+    json!({
+      "general":{"launch_on_startup":false,"start_minimized_to_tray":false,"minimize_to_tray_on_close":true,"check_updates_automatically":true,"confirm_before_quit":false,"active_board_id":"board-main"},
+      "appearance":{"theme":"obsidian_crimson","accent_color":"#E11D48","compact_tile_mode":false,"show_shortcut_badges":true,"reduce_animations":false,"sidebar_collapsed":false},
+      "audio":{"master_volume":90,"sound_effects_volume":85,"personal_output_volume":85,"virtual_mic_volume":80,"personal_output_device":"Default Windows Playback Device","virtual_mic_device":"CABLE Input (VB-Audio Virtual Cable)","route_to_personal":true,"route_to_virtual_mic":false,"limiter_enabled":true,"sample_rate_hz":48000,"latency_ms":30,"auto_reconnect_devices":true},
+      "microphone":{"input_device":"Default Windows Microphone","passthrough_enabled":false,"real_mic_volume":95,"noise_gate_enabled":true,"noise_gate_threshold_db":-48,"monitor_self":false},
+      "hotkeys":{"toggle_window_shortcut":"Ctrl+Shift+S","stop_all_shortcut":"Ctrl+Shift+X","emergency_mute_shortcut":"Ctrl+Shift+M","global_hotkeys_enabled":false,"enable_mouse_buttons":false,"prevent_shortcut_conflicts":true},
+      "voice_triggers":{"enabled":false,"local_only":true,"confidence_threshold":0.78,"cooldown_ms":1500,"push_to_listen":false,"input_device":"Default Windows Microphone"},
+      "game_detection":{"auto_switch_profiles":false,"scan_interval_ms":2000,"fallback_profile_id":"profile-default","notify_on_profile_switch":true},
+      "online_libraries":{"myinstants_enabled":false,"voicy_enabled":false,"soundboards101_enabled":false,"cache_streamed_sounds":true,"safe_search_filter":true},
+      "storage":{"cache_limit_mb":512,"reference_local_files_in_place":true,"auto_clean_unused_cache":false},
+      "performance":{"background_low_power_mode":true,"hardware_acceleration":true,"max_simultaneous_sounds":16},
+      "advanced":{"restore_after_sleep":true,"diagnostic_logging":false,"portable_data_override":false}
+    })
+}
+
+fn now() -> String { Utc::now().to_rfc3339() }
+
+fn init_database(path: &PathBuf) -> Result<Connection, String> {
+    let conn = Connection::open(path).map_err(|e| e.to_string())?;
+    conn.execute_batch("
+      PRAGMA journal_mode=WAL;
+      CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS soundboards (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL, accent_color TEXT NOT NULL, sort_order INTEGER NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS sounds (id TEXT PRIMARY KEY, board_id TEXT NOT NULL, name TEXT NOT NULL, category TEXT NOT NULL, source_type TEXT NOT NULL, source_label TEXT NOT NULL, file_path TEXT, duration_ms INTEGER NOT NULL DEFAULT 0, volume REAL NOT NULL DEFAULT 1, hotkey TEXT, mouse_button TEXT, playback_mode TEXT NOT NULL DEFAULT 'tap', is_favorite INTEGER NOT NULL DEFAULT 0, icon_name TEXT NOT NULL DEFAULT 'zap', play_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, FOREIGN KEY(board_id) REFERENCES soundboards(id) ON DELETE CASCADE);
+      CREATE TABLE IF NOT EXISTS game_profiles (id TEXT PRIMARY KEY, name TEXT NOT NULL, executable_name TEXT NOT NULL, board_id TEXT NOT NULL, virtual_mic_enabled INTEGER NOT NULL DEFAULT 0, personal_audio_enabled INTEGER NOT NULL DEFAULT 1, voice_triggers_enabled INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+    ").map_err(|e| e.to_string())?;
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM soundboards", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if count == 0 {
+        conn.execute("INSERT INTO soundboards VALUES (?1,?2,?3,?4,?5,?6)", params!["board-main","Main Board","Primary soundboard","#E11D48",1,now()]).map_err(|e| e.to_string())?;
+        conn.execute("INSERT INTO soundboards VALUES (?1,?2,?3,?4,?5,?6)", params!["board-valorant","Valorant Sounds","Tactical callouts and reactions","#F43F5E",2,now()]).map_err(|e| e.to_string())?;
+    }
+    let settings_count: i64 = conn.query_row("SELECT COUNT(*) FROM settings", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if settings_count == 0 {
+        conn.execute("INSERT INTO settings(id,json) VALUES(1,?1)", params![default_settings().to_string()]).map_err(|e| e.to_string())?;
+    }
+    let profile_count: i64 = conn.query_row("SELECT COUNT(*) FROM game_profiles", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if profile_count == 0 {
+        conn.execute("INSERT INTO game_profiles VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)", params!["profile-default","Default Desktop","explorer.exe","board-main",0,1,0,1,now()]).map_err(|e| e.to_string())?;
+    }
+    Ok(conn)
+}
+
+fn row_sound(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    Ok(json!({
+      "id":row.get::<_,String>(0)?,"board_id":row.get::<_,String>(1)?,"name":row.get::<_,String>(2)?,
+      "category":row.get::<_,String>(3)?,"source_type":row.get::<_,String>(4)?,"source_label":row.get::<_,String>(5)?,
+      "file_path":row.get::<_,Option<String>>(6)?,"duration_ms":row.get::<_,i64>(7)?,"volume":row.get::<_,f64>(8)?,
+      "hotkey":row.get::<_,Option<String>>(9)?,"mouse_button":row.get::<_,Option<String>>(10)?,
+      "playback_mode":row.get::<_,String>(11)?,"is_favorite":row.get::<_,i64>(12)? != 0,
+      "icon_name":row.get::<_,String>(13)?,"play_count":row.get::<_,i64>(14)?,"created_at":row.get::<_,String>(15)?
+    }))
+}
+
+#[tauri::command]
+fn get_runtime_info(state: State<'_, AppState>) -> Value {
+    json!({"version":env!("CARGO_PKG_VERSION"),"distribution_mode":if state.portable {"portable"} else {"installed"},
+      "data_dir":state.data_dir.to_string_lossy(),"db_path":state.data_dir.join("soundbolt.db").to_string_lossy(),
+      "os_platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"started_minimized":false,
+      "single_instance_protected":true,"autostart_enabled":false,"emergency_muted":*state.emergency_muted.lock().unwrap(),
+      "hotkey_statuses":[
+        {"action":"toggle_window","shortcut":"Ctrl+Shift+S","registered":false,"error":"Global shortcut registration is not enabled yet"},
+        {"action":"stop_all","shortcut":"Ctrl+Shift+X","registered":false,"error":"Global shortcut registration is not enabled yet"},
+        {"action":"emergency_mute","shortcut":"Ctrl+Shift+M","registered":false,"error":"Global shortcut registration is not enabled yet"}
+      ]})
+}
+
+#[tauri::command]
+fn get_settings(state: State<'_, AppState>) -> Result<Value,String> {
+    let db=state.db.lock().map_err(|e|e.to_string())?;
+    let raw:String=db.query_row("SELECT json FROM settings WHERE id=1",[],|r|r.get(0)).map_err(|e|e.to_string())?;
+    serde_json::from_str(&raw).map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+fn update_settings(settings: Value, state: State<'_, AppState>) -> Result<Value,String> {
+    let db=state.db.lock().map_err(|e|e.to_string())?;
+    db.execute("INSERT INTO settings(id,json) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET json=excluded.json",params![settings.to_string()]).map_err(|e|e.to_string())?;
+    Ok(settings)
+}
+
+#[tauri::command]
+fn reset_settings(state: State<'_, AppState>) -> Result<Value,String> {
+    let settings=default_settings();
+    let db=state.db.lock().map_err(|e|e.to_string())?;
+    db.execute("UPDATE settings SET json=?1 WHERE id=1",params![settings.to_string()]).map_err(|e|e.to_string())?;
+    Ok(settings)
+}
+
+#[tauri::command]
+fn export_settings_json(state: State<'_, AppState>) -> Result<String,String> {
+    let db=state.db.lock().map_err(|e|e.to_string())?;
+    db.query_row("SELECT json FROM settings WHERE id=1",[],|r|r.get(0)).map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+fn import_settings_json(json: String, state: State<'_, AppState>) -> Result<Value,String> {
+    let value:Value=serde_json::from_str(&json).map_err(|e|format!("Invalid settings JSON: {e}"))?;
+    update_settings(value.clone(),state)?;
+    Ok(value)
+}
+
+#[tauri::command]
+fn set_emergency_mute(muted: bool, state: State<'_, AppState>, app: tauri::AppHandle) -> Result<bool,String> {
+    *state.emergency_muted.lock().map_err(|e|e.to_string())?=muted;
+    if let Ok(mut audio)=state.audio.lock() { if let Some(engine)=audio.as_mut() { engine.muted=muted; if muted { engine.stop_all(); } } }
+    app.emit("soundbolt://emergency-mute",muted).ok();
+    Ok(muted)
+}
+
+#[tauri::command]
+fn hide_to_tray(app: tauri::AppHandle) -> Result<(),String> {
+    if let Some(window)=app.get_webview_window("main") { window.hide().map_err(|e|e.to_string())?; }
+    Ok(())
+}
+
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) { app.exit(0); }
+
+#[tauri::command]
+fn get_soundboards(state: State<'_, AppState>) -> Result<Vec<Value>,String> {
+    let db=state.db.lock().map_err(|e|e.to_string())?;
+    let mut stmt=db.prepare("SELECT id,name,description,accent_color,sort_order,created_at FROM soundboards ORDER BY sort_order").map_err(|e|e.to_string())?;
+    let rows=stmt.query_map([],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"description":r.get::<_,String>(2)?,"accent_color":r.get::<_,String>(3)?,"sort_order":r.get::<_,i64>(4)?,"created_at":r.get::<_,String>(5)?}))).map_err(|e|e.to_string())?;
+    rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+fn create_soundboard(name:String,description:String,accent_color:String,state:State<'_,AppState>) -> Result<Value,String> {
+    let id=format!("board-{}",Uuid::new_v4());
+    let db=state.db.lock().map_err(|e|e.to_string())?;
+    let order:i64=db.query_row("SELECT COALESCE(MAX(sort_order),0)+1 FROM soundboards",[],|r|r.get(0)).map_err(|e|e.to_string())?;
+    let created=now();
+    db.execute("INSERT INTO soundboards VALUES(?1,?2,?3,?4,?5,?6)",params![id,name,description,accent_color,order,created]).map_err(|e|e.to_string())?;
+    Ok(json!({"id":id,"name":name,"description":description,"accent_color":accent_color,"sort_order":order,"created_at":created}))
+}
+
+#[tauri::command]
+fn get_sounds(board_id:Option<String>,state:State<'_,AppState>) -> Result<Vec<Value>,String> {
+    let db=state.db.lock().map_err(|e|e.to_string())?;
+    let sql="SELECT id,board_id,name,category,source_type,source_label,file_path,duration_ms,volume,hotkey,mouse_button,playback_mode,is_favorite,icon_name,play_count,created_at FROM sounds WHERE (?1 IS NULL OR board_id=?1) ORDER BY created_at DESC";
+    let mut stmt=db.prepare(sql).map_err(|e|e.to_string())?;
+    let rows=stmt.query_map(params![board_id],row_sound).map_err(|e|e.to_string())?;
+    rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+fn add_local_sound(input:NewLocalSoundInput,state:State<'_,AppState>) -> Result<Value,String> {
+    let id=format!("snd-{}",Uuid::new_v4());
+    let created=now();
+    let file=PathBuf::from(&input.file_path);
+    if !file.is_file() { return Err("The selected audio file no longer exists.".into()); }
+    let label=file.extension().and_then(|x|x.to_str()).unwrap_or("Audio").to_uppercase();
+    let db=state.db.lock().map_err(|e|e.to_string())?;
+    db.execute("INSERT INTO sounds(id,board_id,name,category,source_type,source_label,file_path,volume,hotkey,mouse_button,playback_mode,icon_name,created_at) VALUES(?1,?2,?3,?4,'local',?5,?6,?7,?8,?9,?10,?11,?12)",
+      params![id,input.board_id,input.name,input.category,label,input.file_path,input.volume,input.hotkey,input.mouse_button,input.playback_mode,input.icon_name,created]).map_err(|e|e.to_string())?;
+    Ok(json!({"id":id,"board_id":input.board_id,"name":input.name,"category":input.category,"source_type":"local","source_label":label,"file_path":input.file_path,"duration_ms":0,"volume":input.volume,"hotkey":input.hotkey,"mouse_button":input.mouse_button,"playback_mode":input.playback_mode,"is_favorite":false,"icon_name":input.icon_name,"play_count":0,"created_at":created}))
+}
+
+#[tauri::command]
+fn update_sound(patch:UpdateSoundInput,state:State<'_,AppState>) -> Result<Value,String> {
+    let db=state.db.lock().map_err(|e|e.to_string())?;
+    let exists:Option<String>=db.query_row("SELECT id FROM sounds WHERE id=?1",params![patch.id],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
+    if exists.is_none(){return Err("Sound not found".into());}
+    if let Some(v)=patch.name {db.execute("UPDATE sounds SET name=?1 WHERE id=?2",params![v,patch.id]).map_err(|e|e.to_string())?;}
+    if let Some(v)=patch.category {db.execute("UPDATE sounds SET category=?1 WHERE id=?2",params![v,patch.id]).map_err(|e|e.to_string())?;}
+    if let Some(v)=patch.volume {db.execute("UPDATE sounds SET volume=?1 WHERE id=?2",params![v,patch.id]).map_err(|e|e.to_string())?;}
+    if let Some(v)=patch.hotkey {db.execute("UPDATE sounds SET hotkey=?1 WHERE id=?2",params![v,patch.id]).map_err(|e|e.to_string())?;}
+    if let Some(v)=patch.mouse_button {db.execute("UPDATE sounds SET mouse_button=?1 WHERE id=?2",params![v,patch.id]).map_err(|e|e.to_string())?;}
+    if let Some(v)=patch.playback_mode {db.execute("UPDATE sounds SET playback_mode=?1 WHERE id=?2",params![v,patch.id]).map_err(|e|e.to_string())?;}
+    if let Some(v)=patch.is_favorite {db.execute("UPDATE sounds SET is_favorite=?1 WHERE id=?2",params![if v {1} else {0},patch.id]).map_err(|e|e.to_string())?;}
+    let mut stmt=db.prepare("SELECT id,board_id,name,category,source_type,source_label,file_path,duration_ms,volume,hotkey,mouse_button,playback_mode,is_favorite,icon_name,play_count,created_at FROM sounds WHERE id=?1").map_err(|e|e.to_string())?;
+    stmt.query_row(params![patch.id],row_sound).map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+fn delete_sound(id:String,state:State<'_,AppState>) -> Result<(),String> {
+    let db=state.db.lock().map_err(|e|e.to_string())?;
+    db.execute("DELETE FROM sounds WHERE id=?1",params![id]).map_err(|e|e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn play_sound(id:String,state:State<'_,AppState>) -> Result<(),String> {
+    let (path,volume):(String,f64)={let db=state.db.lock().map_err(|e|e.to_string())?;
+      db.query_row("SELECT file_path,volume FROM sounds WHERE id=?1",params![id],|r|Ok((r.get::<_,Option<String>>(0)?.unwrap_or_default(),r.get(1)?))).map_err(|e|e.to_string())?};
+    if path.is_empty(){return Err("This sound has no local audio file.".into());}
+    let mut guard=state.audio.lock().map_err(|e|e.to_string())?;
+    if guard.is_none(){*guard=Some(AudioEngine::new()?);}
+    let engine=guard.as_mut().unwrap();
+    if let Some(old)=engine.sinks.remove(&id){old.stop();}
+    engine.play(id.clone(),PathBuf::from(path),volume as f32)?;
+    let db=state.db.lock().map_err(|e|e.to_string())?;
+    db.execute("UPDATE sounds SET play_count=play_count+1 WHERE id=?1",params![id]).map_err(|e|e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_all_sounds(state:State<'_,AppState>,app:tauri::AppHandle) -> Result<(),String> {
+    if let Ok(mut audio)=state.audio.lock(){if let Some(engine)=audio.as_mut(){engine.stop_all();}}
+    app.emit("soundbolt://stop-all",()).ok();
+    Ok(())
+}
+
+#[tauri::command]
+fn get_game_profiles(state:State<'_,AppState>) -> Result<Vec<Value>,String> {
+    let db=state.db.lock().map_err(|e|e.to_string())?;
+    let mut stmt=db.prepare("SELECT id,name,executable_name,board_id,virtual_mic_enabled,personal_audio_enabled,voice_triggers_enabled,is_active,created_at FROM game_profiles ORDER BY name").map_err(|e|e.to_string())?;
+    let rows=stmt.query_map([],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"executable_name":r.get::<_,String>(2)?,"board_id":r.get::<_,String>(3)?,"virtual_mic_enabled":r.get::<_,i64>(4)?!=0,"personal_audio_enabled":r.get::<_,i64>(5)?!=0,"voice_triggers_enabled":r.get::<_,i64>(6)?!=0,"is_active":r.get::<_,i64>(7)?!=0,"created_at":r.get::<_,String>(8)?}))).map_err(|e|e.to_string())?;
+    rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+fn activate_game_profile(profile_id:String,state:State<'_,AppState>) -> Result<Vec<Value>,String> {
+    let db=state.db.lock().map_err(|e|e.to_string())?;
+    db.execute("UPDATE game_profiles SET is_active=CASE WHEN id=?1 THEN 1 ELSE 0 END",params![profile_id]).map_err(|e|e.to_string())?;
+    drop(db);
+    get_game_profiles(state)
+}
+
+pub fn run() {
+    tauri::Builder::default()
+      .plugin(tauri_plugin_dialog::init())
+      .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
+      .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+      .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| { if let Some(w)=app.get_webview_window("main"){let _=w.show();let _=w.set_focus();} }))
+      .setup(|app| {
+        let portable=std::env::args().any(|a|a=="--portable") || std::env::current_exe().ok().and_then(|p|p.parent().map(|p|p.join("soundbolt.portable"))).map(|p|p.exists()).unwrap_or(false);
+        let data_dir=if portable {std::env::current_exe()?.parent().unwrap_or(&PathBuf::from(".")).join("data")} else {app.path().app_data_dir()?};
+        fs::create_dir_all(&data_dir)?;
+        let db=init_database(&data_dir.join("soundbolt.db")).map_err(std::io::Error::other)?;
+        app.manage(AppState{db:Mutex::new(db),audio:Mutex::new(None),data_dir,emergency_muted:Mutex::new(false),portable});
+        Ok(())
+      })
+      .invoke_handler(tauri::generate_handler![
+        get_runtime_info,get_settings,update_settings,reset_settings,export_settings_json,import_settings_json,
+        set_emergency_mute,hide_to_tray,quit_app,get_soundboards,create_soundboard,get_sounds,add_local_sound,
+        update_sound,delete_sound,play_sound,stop_all_sounds,get_game_profiles,activate_game_profile
+      ])
+      .run(tauri::generate_context!())
+      .expect("error while running Soundbolt");
+}

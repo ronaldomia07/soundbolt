@@ -288,7 +288,7 @@ export const soundboltApi = {
     return [];
   },
 
-  async pickLocalAudioFiles(): Promise<string[]> {
+  async playSound(id: string): Promise<void> {\n    if (isTauriRuntime()) await invoke("play_sound", { id });\n    else throw new Error("Audio playback requires the Soundbolt desktop runtime");\n  },\n\n  async stopAllSounds(): Promise<void> {\n    if (isTauriRuntime()) await invoke("stop_all_sounds");\n  },\n\n  async pickLocalAudioFiles(): Promise<string[]> {
     if (!isTauriRuntime()) {
       return [];
     }

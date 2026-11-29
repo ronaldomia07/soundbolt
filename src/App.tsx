@@ -300,11 +300,14 @@ export function App() {
               onImportLocalFiles={handleImportLocalFiles}
               onUpdateSound={handleUpdateSound}
               onDeleteSound={handleDeleteSound}
-              onTriggerPreviewNotice={(sound) =>
-                showToast(
-                  `"${sound.name}" queued (audio DSP engine activates in Milestone 2)`,
-                )
-              }
+              onTriggerPreviewNotice={async (sound) => {
+                try {
+                  await soundboltApi.playSound(sound.id);
+                  showToast(`Playing ${sound.name}`);
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : "Could not play sound");
+                }
+              }}
             />
           )}
 
