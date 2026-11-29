@@ -14,6 +14,7 @@ use tauri::{Emitter, Manager, State};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use uuid::Uuid;
 use sysinfo::{ProcessesToUpdate, System};
 use std::collections::HashSet;
@@ -199,11 +200,11 @@ fn row_sound(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 }
 
 #[tauri::command]
-fn get_runtime_info(state: State<'_, AppState>) -> Value {
+fn get_runtime_info(state: State<'_, AppState>, app: tauri::AppHandle) -> Value {
     json!({"version":env!("CARGO_PKG_VERSION"),"distribution_mode":if state.portable {"portable"} else {"installed"},
       "data_dir":state.data_dir.to_string_lossy(),"db_path":state.data_dir.join("soundbolt.db").to_string_lossy(),
       "os_platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"started_minimized":false,
-      "single_instance_protected":true,"autostart_enabled":false,"emergency_muted":*state.emergency_muted.lock().unwrap(),
+      "single_instance_protected":true,"autostart_enabled":app.autolaunch().is_enabled().unwrap_or(false),"emergency_muted":*state.emergency_muted.lock().unwrap(),
       "hotkey_statuses":[
         {"action":"toggle_window","shortcut":"Ctrl+Shift+S","registered":false,"error":"Global shortcut registration is not enabled yet"},
         {"action":"stop_all","shortcut":"Ctrl+Shift+X","registered":false,"error":"Global shortcut registration is not enabled yet"},
@@ -219,9 +220,14 @@ fn get_settings(state: State<'_, AppState>) -> Result<Value,String> {
 }
 
 #[tauri::command]
-fn update_settings(settings: Value, state: State<'_, AppState>) -> Result<Value,String> {
+fn update_settings(settings: Value, state: State<'_, AppState>, app: tauri::AppHandle) -> Result<Value,String> {
     let db=state.db.lock().map_err(|e|e.to_string())?;
     db.execute("INSERT INTO settings(id,json) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET json=excluded.json",params![settings.to_string()]).map_err(|e|e.to_string())?;
+    drop(db);
+    let launch = settings.pointer("/general/launch_on_startup").and_then(Value::as_bool).unwrap_or(false);
+    if launch { app.autolaunch().enable().map_err(|e|e.to_string())?; }
+    else { app.autolaunch().disable().map_err(|e|e.to_string())?; }
+    app.emit("soundbolt://settings-updated", settings.clone()).ok();
     Ok(settings)
 }
 
@@ -572,6 +578,13 @@ pub fn run() {
         app.manage(AppState{db:Mutex::new(db),audio:Mutex::new(None),data_dir,emergency_muted:Mutex::new(false),portable});
         build_tray(app)?;
         register_default_shortcuts(app);
+        let initial_settings = get_settings(app.state::<AppState>()).unwrap_or_default();
+        if initial_settings.pointer("/general/launch_on_startup").and_then(Value::as_bool).unwrap_or(false) {
+            let _ = app.autolaunch().enable();
+        }
+        if initial_settings.pointer("/general/start_minimized_to_tray").and_then(Value::as_bool).unwrap_or(false) {
+            if let Some(window) = app.get_webview_window("main") { let _ = window.hide(); }
+        }
         start_game_detection(app.handle().clone());
         Ok(())
       })
