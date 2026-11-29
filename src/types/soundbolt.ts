@@ -183,6 +183,15 @@ export interface UpdateSoundInput {
   is_favorite?: boolean;
 }
 
+export interface NewGameProfileInput {
+  name: string;
+  executable_name: string;
+  board_id: string;
+  virtual_mic_enabled: boolean;
+  personal_audio_enabled: boolean;
+  voice_triggers_enabled: boolean;
+}
+
 export interface GameProfile {
   id: string;
   name: string;

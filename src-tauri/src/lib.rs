@@ -15,6 +15,9 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use uuid::Uuid;
+use sysinfo::{ProcessesToUpdate, System};
+use std::collections::HashSet;
+use std::time::Duration;
 
 struct AudioEngine {
     _stream: OutputStream,
@@ -66,6 +69,16 @@ struct NewLocalSoundInput {
     playback_mode: String,
     volume: f64,
     icon_name: String,
+}
+
+#[derive(Deserialize)]
+struct NewGameProfileInput {
+    name: String,
+    executable_name: String,
+    board_id: String,
+    virtual_mic_enabled: bool,
+    personal_audio_enabled: bool,
+    voice_triggers_enabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -360,6 +373,69 @@ fn register_default_shortcuts(app: &tauri::App) {
     }
 }
 
+
+#[tauri::command]
+fn create_game_profile(input: NewGameProfileInput, state: State<'_, AppState>) -> Result<Value,String> {
+    let id = format!("profile-{}", Uuid::new_v4());
+    let created = now();
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let board_exists: i64 = db.query_row("SELECT COUNT(*) FROM soundboards WHERE id=?1", params![input.board_id], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if board_exists == 0 { return Err("Select an existing soundboard for this profile.".into()); }
+    db.execute("INSERT INTO game_profiles(id,name,executable_name,board_id,virtual_mic_enabled,personal_audio_enabled,voice_triggers_enabled,is_active,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,0,?8)",
+      params![id,input.name,input.executable_name,input.board_id,input.virtual_mic_enabled as i32,input.personal_audio_enabled as i32,input.voice_triggers_enabled as i32,created]).map_err(|e|e.to_string())?;
+    Ok(json!({"id":id,"name":input.name,"executable_name":input.executable_name,"board_id":input.board_id,
+      "virtual_mic_enabled":input.virtual_mic_enabled,"personal_audio_enabled":input.personal_audio_enabled,
+      "voice_triggers_enabled":input.voice_triggers_enabled,"is_active":false,"created_at":created}))
+}
+
+#[tauri::command]
+fn delete_game_profile(profile_id: String, state: State<'_, AppState>) -> Result<(),String> {
+    if profile_id == "profile-default" { return Err("The default profile cannot be deleted.".into()); }
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.execute("DELETE FROM game_profiles WHERE id=?1", params![profile_id]).map_err(|e|e.to_string())?;
+    Ok(())
+}
+
+fn start_game_detection(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let mut system = System::new();
+        loop {
+            let state = app.state::<AppState>();
+            let (enabled, interval, fallback, profiles) = {
+                let db = match state.db.lock() { Ok(db) => db, Err(_) => { std::thread::sleep(Duration::from_secs(2)); continue; } };
+                let raw: String = match db.query_row("SELECT json FROM settings WHERE id=1", [], |r| r.get(0)) {
+                    Ok(v) => v, Err(_) => { std::thread::sleep(Duration::from_secs(2)); continue; }
+                };
+                let settings: Value = serde_json::from_str(&raw).unwrap_or_default();
+                let enabled = settings.pointer("/game_detection/auto_switch_profiles").and_then(Value::as_bool).unwrap_or(false);
+                let interval = settings.pointer("/game_detection/scan_interval_ms").and_then(Value::as_u64).unwrap_or(2000).clamp(750, 30000);
+                let fallback = settings.pointer("/game_detection/fallback_profile_id").and_then(Value::as_str).unwrap_or("profile-default").to_string();
+                let mut stmt = match db.prepare("SELECT id, executable_name FROM game_profiles ORDER BY name") { Ok(s) => s, Err(_) => { std::thread::sleep(Duration::from_millis(interval)); continue; } };
+                let rows = stmt.query_map([], |r| Ok((r.get::<_,String>(0)?, r.get::<_,String>(1)?)));
+                let profiles = match rows { Ok(rows) => rows.filter_map(Result::ok).collect::<Vec<_>>(), Err(_) => Vec::new() };
+                (enabled, interval, fallback, profiles)
+            };
+            if enabled {
+                system.refresh_processes(ProcessesToUpdate::All, true);
+                let running: HashSet<String> = system.processes().values()
+                    .map(|p| p.name().to_string_lossy().to_ascii_lowercase())
+                    .collect();
+                let target = profiles.iter()
+                    .find(|(_, exe)| running.contains(&exe.to_ascii_lowercase()))
+                    .map(|(id, _)| id.clone())
+                    .unwrap_or(fallback);
+                let db = match state.db.lock() { Ok(db) => db, Err(_) => { std::thread::sleep(Duration::from_millis(interval)); continue; } };
+                let current: Option<String> = db.query_row("SELECT id FROM game_profiles WHERE is_active=1 LIMIT 1", [], |r| r.get(0)).ok();
+                if current.as_deref() != Some(target.as_str()) {
+                    let changed = db.execute("UPDATE game_profiles SET is_active=CASE WHEN id=?1 THEN 1 ELSE 0 END", params![target]).unwrap_or(0);
+                    if changed > 0 { let _ = app.emit("soundbolt://game-profile-changed", target); }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(interval));
+        }
+    });
+}
+
 pub fn run() {
     tauri::Builder::default()
       .plugin(tauri_plugin_dialog::init())
@@ -404,6 +480,7 @@ pub fn run() {
         app.manage(AppState{db:Mutex::new(db),audio:Mutex::new(None),data_dir,emergency_muted:Mutex::new(false),portable});
         build_tray(app)?;
         register_default_shortcuts(app);
+        start_game_detection(app.handle().clone());
         Ok(())
       })
       .on_window_event(|window, event| {
@@ -424,7 +501,7 @@ pub fn run() {
       .invoke_handler(tauri::generate_handler![
         get_runtime_info,get_settings,update_settings,reset_settings,export_settings_json,import_settings_json,
         set_emergency_mute,hide_to_tray,quit_app,get_soundboards,create_soundboard,get_sounds,add_local_sound,
-        update_sound,delete_sound,play_sound,stop_all_sounds,get_game_profiles,activate_game_profile
+        update_sound,delete_sound,play_sound,stop_all_sounds,get_game_profiles,activate_game_profile,create_game_profile,delete_game_profile
       ])
       .run(tauri::generate_context!())
       .expect("error while running Soundbolt");

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   CheckCircle2,
   FolderPlus,
@@ -17,6 +18,7 @@ import type {
   GameProfile,
   SoundItem,
   Soundboard,
+  NewGameProfileInput,
 } from "../types/soundbolt";
 
 export function OnlineLibraryView({
@@ -267,13 +269,36 @@ export function GameProfilesView({
   profiles,
   soundboards,
   onActivateProfile,
+  onCreateProfile,
+  onDeleteProfile,
 }: {
   profiles: GameProfile[];
   soundboards: Soundboard[];
   onActivateProfile: (id: string) => Promise<void>;
+  onCreateProfile: (input: NewGameProfileInput) => Promise<void>;
+  onDeleteProfile: (id: string) => Promise<void>;
 }) {
+  const [showCreate, setShowCreate] = useState(false);
+  const [name, setName] = useState("");
+  const [executable, setExecutable] = useState("");
+  const [boardId, setBoardId] = useState(soundboards[0]?.id ?? "board-main");
+  async function submitProfile() {
+    if (!name.trim() || !executable.trim()) return;
+    await onCreateProfile({ name: name.trim(), executable_name: executable.trim().toLowerCase().endsWith(".exe") ? executable.trim() : executable.trim()+".exe", board_id: boardId, virtual_mic_enabled: false, personal_audio_enabled: true, voice_triggers_enabled: false });
+    setName(""); setExecutable(""); setShowCreate(false);
+  }
   return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+    <div className="space-y-4">
+      <div className="flex justify-end">
+        <button type="button" onClick={() => setShowCreate(v => !v)} className="rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white">Add Game Profile</button>
+      </div>
+      {showCreate && <div className="grid gap-3 rounded-xl border border-[#292D40] bg-[#11131C] p-4 md:grid-cols-3">
+        <input value={name} onChange={e => setName(e.target.value)} placeholder="Profile name (e.g. Valorant)" className="rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-xs text-white" />
+        <input value={executable} onChange={e => setExecutable(e.target.value)} placeholder="Game executable (e.g. VALORANT-Win64-Shipping.exe)" className="rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-xs text-white" />
+        <select value={boardId} onChange={e => setBoardId(e.target.value)} className="rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-xs text-white">{soundboards.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+        <button type="button" onClick={submitProfile} className="rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white md:col-span-3">Save Game Profile</button>
+      </div>}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
       {profiles.map((profile) => {
         const board = soundboards.find((b) => b.id === profile.board_id);
         return (
@@ -323,11 +348,12 @@ export function GameProfilesView({
               </div>
             </div>
 
+            <div className="mt-5 flex gap-2">
             <button
               type="button"
               disabled={profile.is_active}
               onClick={() => onActivateProfile(profile.id)}
-              className={`mt-5 h-9 w-full rounded-lg text-xs font-semibold transition ${
+              className={`h-9 flex-1 rounded-lg text-xs font-semibold transition ${
                 profile.is_active
                   ? "cursor-default border border-[#E11D48]/30 bg-[#E11D48]/12 text-[#FB7185]"
                   : "bg-[#1C2030] text-zinc-100 hover:bg-[#E11D48] hover:text-white"
@@ -335,9 +361,12 @@ export function GameProfilesView({
             >
               {profile.is_active ? "Currently Active" : "Activate Profile"}
             </button>
+            {profile.id !== "profile-default" && <button type="button" onClick={() => onDeleteProfile(profile.id)} className="h-9 rounded-lg border border-rose-500/30 px-3 text-xs text-rose-300 hover:bg-rose-500/10">Delete</button>}
+            </div>
           </div>
         );
       })}
+      </div>
     </div>
   );
 }

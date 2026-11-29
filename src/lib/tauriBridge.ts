@@ -5,6 +5,7 @@ import type {
   AppRuntimeInfo,
   AppSettings,
   GameProfile,
+  NewGameProfileInput,
   NewLocalSoundInput,
   SoundItem,
   Soundboard,
@@ -279,6 +280,15 @@ export const soundboltApi = {
       return invoke<GameProfile[]>("get_game_profiles");
     }
     return [];
+  },
+
+  async createGameProfile(input: NewGameProfileInput): Promise<GameProfile> {
+    if (isTauriRuntime()) return invoke<GameProfile>("create_game_profile", { input });
+    throw new Error("Creating game profiles requires the desktop runtime");
+  },
+
+  async deleteGameProfile(profileId: string): Promise<void> {
+    if (isTauriRuntime()) await invoke("delete_game_profile", { profileId });
   },
 
   async activateGameProfile(profileId: string): Promise<GameProfile[]> {

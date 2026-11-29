@@ -340,6 +340,16 @@ export function App() {
               profiles={profiles}
               soundboards={soundboards}
               onActivateProfile={handleActivateProfile}
+              onCreateProfile={async (input) => {
+                const created = await soundboltApi.createGameProfile(input);
+                setProfiles((prev) => [...prev, created]);
+                showToast(`Created ${created.name} profile`);
+              }}
+              onDeleteProfile={async (id) => {
+                await soundboltApi.deleteGameProfile(id);
+                setProfiles((prev) => prev.filter((p) => p.id !== id));
+                showToast("Game profile deleted");
+              }}
             />
           )}
 
