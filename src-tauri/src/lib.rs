@@ -1192,7 +1192,6 @@ fn delete_game_profile(profile_id: String, state: State<'_, AppState>) -> Result
 }
 
 
-#[tauri::command]
 fn remove_silence_with_padding(samples: &[i16], channels: usize, threshold: f64, padding_frames: usize) -> Vec<i16> {
     let channels = channels.max(1);
     let frame_count = samples.len() / channels;
@@ -1223,11 +1222,11 @@ fn calculate_fade_out_gain(frame: usize, frame_count: usize, fade_out_frames: us
     if fade_out_frames <= 1 {
         return 0.0;
     }
-    let fade_start = frame_count.saturating_sub(fade_out_frames);
     let remaining = frame_count.saturating_sub(frame.saturating_add(1)) as f64;
     (remaining / (fade_out_frames - 1) as f64).clamp(0.0, 1.0)
 }
 
+#[tauri::command]
 fn edit_wav(input: EditWavInput) -> Result<String,String> {
     let mut reader = hound::WavReader::open(&input.source_path)
         .map_err(|e| format!("Could not read WAV file: {e}"))?;
