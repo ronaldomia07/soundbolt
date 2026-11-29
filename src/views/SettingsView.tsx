@@ -474,9 +474,18 @@ export function SettingsView({
                 </select>
               </div>
               <div className="rounded-xl border border-[#202333] bg-[#0D0E15] p-3.5">
-                <label className="mb-1.5 block text-xs font-semibold text-zinc-200">
-                  Target Buffer Latency ({draft.audio.latency_ms} ms)
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-zinc-200">
+                    Target Buffer Latency ({draft.audio.latency_ms} ms)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => commit(draft, "Audio latency saved.")}
+                    className="rounded-md border border-[#3A3040] bg-[#211722] px-2.5 py-1 text-[10px] font-semibold text-rose-200 hover:border-rose-500/60"
+                  >
+                    Apply
+                  </button>
+                </div>
                 <input
                   type="range"
                   min={5}
@@ -484,7 +493,7 @@ export function SettingsView({
                   step={5}
                   value={draft.audio.latency_ms}
                   onChange={(e) =>
-                    commit({
+                    setDraft({
                       ...draft,
                       audio: {
                         ...draft.audio,
@@ -494,6 +503,9 @@ export function SettingsView({
                   }
                   className="sb-slider mt-2 w-full"
                 />
+                <p className="mt-1 text-[10px] text-zinc-500">
+                  Changes are applied once, after you press Apply, to avoid restarting audio while dragging.
+                </p>
               </div>
             </div>
           </div>
