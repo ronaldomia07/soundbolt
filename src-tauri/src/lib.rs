@@ -1471,3 +1471,42 @@ pub fn run() {
       .run(tauri::generate_context!())
       .expect("error while running Soundbolt");
 }
+
+
+#[cfg(test)]
+mod microphone_buffer_tests {
+    use super::push_microphone_samples;
+    use std::{collections::VecDeque, sync::{Arc, Mutex}};
+
+    #[test]
+    fn microphone_capture_downmixes_interleaved_stereo_to_mono() {
+        let buffer = Arc::new(Mutex::new(VecDeque::new()));
+        push_microphone_samples(&buffer, &[1.0, -1.0, 0.5, 0.5], 2, 16, false, 0.0);
+        let captured = buffer.lock().unwrap().iter().copied().collect::<Vec<_>>();
+        assert_eq!(captured, vec![0.0, 0.5]);
+    }
+
+    #[test]
+    fn microphone_noise_gate_silences_samples_below_threshold() {
+        let buffer = Arc::new(Mutex::new(VecDeque::new()));
+        push_microphone_samples(&buffer, &[0.01, -0.2, 0.08], 1, 16, true, 0.05);
+        let captured = buffer.lock().unwrap().iter().copied().collect::<Vec<_>>();
+        assert_eq!(captured, vec![0.0, -0.2, 0.08]);
+    }
+
+    #[test]
+    fn microphone_ring_buffer_discards_oldest_samples_at_capacity() {
+        let buffer = Arc::new(Mutex::new(VecDeque::new()));
+        push_microphone_samples(&buffer, &[0.1, 0.2, 0.3, 0.4], 1, 2, false, 0.0);
+        let captured = buffer.lock().unwrap().iter().copied().collect::<Vec<_>>();
+        assert_eq!(captured, vec![0.3, 0.4]);
+    }
+
+    #[test]
+    fn microphone_capture_clamps_samples_to_valid_audio_range() {
+        let buffer = Arc::new(Mutex::new(VecDeque::new()));
+        push_microphone_samples(&buffer, &[1.5, -1.5], 1, 16, false, 0.0);
+        let captured = buffer.lock().unwrap().iter().copied().collect::<Vec<_>>();
+        assert_eq!(captured, vec![1.0, -1.0]);
+    }
+}
