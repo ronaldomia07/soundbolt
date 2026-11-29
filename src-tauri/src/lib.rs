@@ -52,6 +52,16 @@ impl Source for MicrophoneSource {
     fn total_duration(&self) -> Option<Duration> { None }
 }
 
+fn push_microphone_samples(buffer: &Arc<Mutex<VecDeque<f32>>>, samples: &[f32], channels: usize, max_samples: usize) {
+    if let Ok(mut queue) = buffer.lock() {
+        for frame in samples.chunks(channels.max(1)) {
+            let mono = frame.iter().copied().sum::<f32>() / frame.len().max(1) as f32;
+            queue.push_back(mono.clamp(-1.0,1.0));
+        }
+        while queue.len() > max_samples { queue.pop_front(); }
+    }
+}
+
 enum AudioCommand {
     Play { id: String, path: PathBuf, volume: f32, reply: mpsc::SyncSender<Result<(), String>> },
     Trigger { id: String, path: PathBuf, volume: f32, mode: String, pressed: bool, reply: mpsc::SyncSender<Result<(), String>> },
@@ -134,33 +144,23 @@ impl AudioEngine {
                 let stream_config: cpal::StreamConfig = supported.clone().into();
                 let buffer = Arc::new(Mutex::new(VecDeque::<f32>::with_capacity(sample_rate as usize / 5)));
                 let max_samples = sample_rate as usize / 5;
-                let callback_buffer = buffer.clone();
-                let push = move |samples: &[f32]| {
-                    if let Ok(mut queue) = callback_buffer.lock() {
-                        for frame in samples.chunks(channels.max(1)) {
-                            let mono = frame.iter().copied().sum::<f32>() / frame.len().max(1) as f32;
-                            queue.push_back(mono.clamp(-1.0,1.0));
-                        }
-                        while queue.len() > max_samples { queue.pop_front(); }
-                    }
-                };
                 let input_stream = match supported.sample_format() {
                     cpal::SampleFormat::F32 => {
-                        let push = push.clone();
-                        input_device.build_input_stream(&stream_config, move |data: &[f32], _| push(data), move |e| eprintln!("Soundbolt microphone input: {e}"), None)
+                        let callback_buffer = buffer.clone();
+                        input_device.build_input_stream(&stream_config, move |data: &[f32], _| push_microphone_samples(&callback_buffer,data,channels,max_samples), move |e| eprintln!("Soundbolt microphone input: {e}"), None)
                     }
                     cpal::SampleFormat::I16 => {
-                        let push = push.clone();
+                        let callback_buffer = buffer.clone();
                         input_device.build_input_stream(&stream_config, move |data: &[i16], _| {
                             let converted = data.iter().map(|v| *v as f32 / 32768.0).collect::<Vec<_>>();
-                            push(&converted);
+                            push_microphone_samples(&callback_buffer,&converted,channels,max_samples);
                         }, move |e| eprintln!("Soundbolt microphone input: {e}"), None)
                     }
                     cpal::SampleFormat::U16 => {
-                        let push = push.clone();
+                        let callback_buffer = buffer.clone();
                         input_device.build_input_stream(&stream_config, move |data: &[u16], _| {
                             let converted = data.iter().map(|v| (*v as f32 - 32768.0) / 32768.0).collect::<Vec<_>>();
-                            push(&converted);
+                            push_microphone_samples(&callback_buffer,&converted,channels,max_samples);
                         }, move |e| eprintln!("Soundbolt microphone input: {e}"), None)
                     }
                     format => {
@@ -389,6 +389,9 @@ fn audio_routing_config(db: &Connection) -> AudioRoutingConfig {
         route_to_virtual: settings.pointer("/audio/route_to_virtual_mic").and_then(Value::as_bool).unwrap_or(false),
         personal_gain: (master * effects * personal).clamp(0.0,1.0) as f32,
         virtual_gain: (master * effects * virtual).clamp(0.0,1.0) as f32,
+        microphone_device: settings.pointer("/microphone/input_device").and_then(Value::as_str).unwrap_or("Default Windows Microphone").to_string(),
+        microphone_enabled: settings.pointer("/microphone/passthrough_enabled").and_then(Value::as_bool).unwrap_or(false),
+        microphone_gain: settings.pointer("/microphone/real_mic_volume").and_then(Value::as_f64).unwrap_or(95.0).clamp(0.0,100.0) as f32 / 100.0,
     }
 }
 
