@@ -4,11 +4,11 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs::{self, File},
     io::BufReader,
     path::PathBuf,
-    sync::{mpsc, Mutex},
+    sync::{mpsc, Arc, Mutex},
 };
 use tauri::{Emitter, Manager, State};
 use tauri::menu::{Menu, MenuItem};
@@ -28,6 +28,28 @@ struct AudioRoutingConfig {
     route_to_virtual: bool,
     personal_gain: f32,
     virtual_gain: f32,
+    microphone_device: String,
+    microphone_enabled: bool,
+    microphone_gain: f32,
+}
+
+struct MicrophoneSource {
+    buffer: Arc<Mutex<VecDeque<f32>>>,
+    sample_rate: u32,
+}
+
+impl Iterator for MicrophoneSource {
+    type Item = f32;
+    fn next(&mut self) -> Option<Self::Item> {
+        Some(self.buffer.lock().ok()?.pop_front().unwrap_or(0.0))
+    }
+}
+
+impl Source for MicrophoneSource {
+    fn current_frame_len(&self) -> Option<usize> { None }
+    fn channels(&self) -> u16 { 1 }
+    fn sample_rate(&self) -> u32 { self.sample_rate }
+    fn total_duration(&self) -> Option<Duration> { None }
 }
 
 enum AudioCommand {
@@ -44,12 +66,12 @@ struct AudioEngine {
 
 impl AudioEngine {
     fn new(config: AudioRoutingConfig) -> Result<Self, String> {
-        use cpal::traits::{DeviceTrait, HostTrait};
+        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         let (sender, receiver) = mpsc::channel::<AudioCommand>();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
         std::thread::Builder::new().name("soundbolt-audio".into()).spawn(move || {
             let host = cpal::default_host();
-            let mut outputs: Vec<(OutputStream, rodio::OutputStreamHandle, f32)> = Vec::new();
+            let mut outputs: Vec<(OutputStream, rodio::OutputStreamHandle, f32, bool)> = Vec::new();
 
             if config.route_to_personal {
                 let device = if config.personal_device.is_empty() || config.personal_device == "Default Windows Playback Device" {
@@ -63,7 +85,7 @@ impl AudioEngine {
                     return;
                 };
                 match OutputStream::try_from_device(&device) {
-                    Ok((stream, handle)) => outputs.push((stream, handle, config.personal_gain)),
+                    Ok((stream, handle)) => outputs.push((stream, handle, config.personal_gain, false)),
                     Err(error) => {
                         let _ = ready_tx.send(Err(format!("Could not open personal audio output: {error}")));
                         return;
@@ -78,7 +100,7 @@ impl AudioEngine {
                     return;
                 };
                 match OutputStream::try_from_device(&device) {
-                    Ok((stream, handle)) => outputs.push((stream, handle, config.virtual_gain)),
+                    Ok((stream, handle)) => outputs.push((stream, handle, config.virtual_gain, true)),
                     Err(error) => {
                         let _ = ready_tx.send(Err(format!("Could not open virtual microphone output '{}': {error}", config.virtual_device)));
                         return;
@@ -90,7 +112,86 @@ impl AudioEngine {
                 let _ = ready_tx.send(Err("Enable at least one audio output destination.".into()));
                 return;
             }
-            let _streams = outputs.iter().map(|(stream, _, _)| stream).collect::<Vec<_>>();
+            let mut mic_stream: Option<cpal::Stream> = None;
+            let mut mic_sink: Option<Sink> = None;
+            if config.route_to_virtual && config.microphone_enabled {
+                let input_device = if config.microphone_device.is_empty() || config.microphone_device == "Default Windows Microphone" {
+                    host.default_input_device()
+                } else {
+                    host.input_devices().ok().and_then(|devices| devices.into_iter().find(|d| d.name().ok().as_deref() == Some(config.microphone_device.as_str())))
+                        .or_else(|| host.default_input_device())
+                };
+                let Some(input_device) = input_device else {
+                    let _ = ready_tx.send(Err("Microphone passthrough is enabled, but no input device was found.".into()));
+                    return;
+                };
+                let supported = match input_device.default_input_config() {
+                    Ok(config) => config,
+                    Err(error) => { let _ = ready_tx.send(Err(format!("Could not read microphone format: {error}"))); return; }
+                };
+                let sample_rate = supported.sample_rate().0;
+                let channels = supported.channels() as usize;
+                let stream_config: cpal::StreamConfig = supported.clone().into();
+                let buffer = Arc::new(Mutex::new(VecDeque::<f32>::with_capacity(sample_rate as usize / 5)));
+                let max_samples = sample_rate as usize / 5;
+                let callback_buffer = buffer.clone();
+                let push = move |samples: &[f32]| {
+                    if let Ok(mut queue) = callback_buffer.lock() {
+                        for frame in samples.chunks(channels.max(1)) {
+                            let mono = frame.iter().copied().sum::<f32>() / frame.len().max(1) as f32;
+                            queue.push_back(mono.clamp(-1.0,1.0));
+                        }
+                        while queue.len() > max_samples { queue.pop_front(); }
+                    }
+                };
+                let input_stream = match supported.sample_format() {
+                    cpal::SampleFormat::F32 => {
+                        let push = push.clone();
+                        input_device.build_input_stream(&stream_config, move |data: &[f32], _| push(data), move |e| eprintln!("Soundbolt microphone input: {e}"), None)
+                    }
+                    cpal::SampleFormat::I16 => {
+                        let push = push.clone();
+                        input_device.build_input_stream(&stream_config, move |data: &[i16], _| {
+                            let converted = data.iter().map(|v| *v as f32 / 32768.0).collect::<Vec<_>>();
+                            push(&converted);
+                        }, move |e| eprintln!("Soundbolt microphone input: {e}"), None)
+                    }
+                    cpal::SampleFormat::U16 => {
+                        let push = push.clone();
+                        input_device.build_input_stream(&stream_config, move |data: &[u16], _| {
+                            let converted = data.iter().map(|v| (*v as f32 - 32768.0) / 32768.0).collect::<Vec<_>>();
+                            push(&converted);
+                        }, move |e| eprintln!("Soundbolt microphone input: {e}"), None)
+                    }
+                    format => {
+                        let _ = ready_tx.send(Err(format!("Unsupported microphone sample format: {format:?}")));
+                        return;
+                    }
+                };
+                let input_stream = match input_stream {
+                    Ok(stream) => stream,
+                    Err(error) => { let _ = ready_tx.send(Err(format!("Could not open microphone input: {error}"))); return; }
+                };
+                if let Err(error) = input_stream.play() {
+                    let _ = ready_tx.send(Err(format!("Could not start microphone input: {error}")));
+                    return;
+                }
+                let virtual_handle = outputs.iter().find(|(_,_,_,is_virtual)| *is_virtual).map(|(_,handle,_,_)| handle);
+                if let Some(handle) = virtual_handle {
+                    match Sink::try_new(handle) {
+                        Ok(sink) => {
+                            sink.set_volume(config.microphone_gain.clamp(0.0,1.0));
+                            sink.append(MicrophoneSource { buffer, sample_rate });
+                            mic_sink = Some(sink);
+                            mic_stream = Some(input_stream);
+                        }
+                        Err(error) => { let _ = ready_tx.send(Err(format!("Could not mix microphone into virtual output: {error}"))); return; }
+                    }
+                }
+            }
+            let _mic_stream = mic_stream;
+            let _mic_sink = mic_sink;
+            let _streams = outputs.iter().map(|(stream, _, _, _)| stream).collect::<Vec<_>>();
             let _ = ready_tx.send(Ok(()));
             let mut sinks: HashMap<String, Vec<Sink>> = HashMap::new();
             let mut muted = false;
@@ -103,7 +204,7 @@ impl AudioEngine {
                         } else {
                             (|| {
                                 let mut next_sinks = Vec::new();
-                                for (_, handle, bus_gain) in &outputs {
+                                for (_, handle, bus_gain, _) in &outputs {
                                     let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
                                     let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
                                     let sink = Sink::try_new(handle).map_err(|e| format!("Audio playback failed: {e}"))?;
@@ -151,7 +252,7 @@ impl AudioEngine {
                             }
 
                             let mut next_sinks = Vec::new();
-                            for (_, handle, bus_gain) in &outputs {
+                            for (_, handle, bus_gain, _) in &outputs {
                                 let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
                                 let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
                                 let sink = Sink::try_new(handle).map_err(|e| format!("Audio playback failed: {e}"))?;
