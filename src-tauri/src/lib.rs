@@ -1574,7 +1574,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod microphone_buffer_tests {
-    use super::push_microphone_samples;
+    use super::{push_microphone_samples, push_microphone_samples_converted};
     use std::{collections::VecDeque, sync::{Arc, Mutex}};
 
     #[test]
