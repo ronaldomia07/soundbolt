@@ -1,6 +1,9 @@
 name: Windows desktop build
 
 on:
+  push:
+    branches:
+      - feature/native-runtime-foundation
   pull_request:
     branches:
       - main
