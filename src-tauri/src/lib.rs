@@ -74,16 +74,20 @@ impl AudioEngine {
 
                             if mode == "toggle" {
                                 if let Some(sink) = sinks.get(&id) {
-                                    if sink.is_paused() { sink.play(); } else { sink.pause(); }
-                                    return Ok(());
+                                    if !sink.empty() {
+                                        if sink.is_paused() { sink.play(); } else { sink.pause(); }
+                                        return Ok(());
+                                    }
                                 }
                             }
                             if mode == "queue" {
                                 if let Some(sink) = sinks.get(&id) {
-                                    let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
-                                    let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
-                                    sink.append(source);
-                                    return Ok(());
+                                    if !sink.empty() {
+                                        let file = File::open(&path).map_err(|e| format!("Cannot open audio file: {e}"))?;
+                                        let source = Decoder::new(BufReader::new(file)).map_err(|e| format!("Unsupported or invalid audio file: {e}"))?;
+                                        sink.append(source);
+                                        return Ok(());
+                                    }
                                 }
                             }
 
