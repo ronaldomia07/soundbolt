@@ -6,12 +6,10 @@ import {
   HardDrive,
   Headphones,
   Keyboard,
-  Mic,
   Palette,
   RotateCcw,
   Save,
   Settings2,
-  Sliders,
   Upload,
   Wrench,
 } from "lucide-react";
@@ -40,7 +38,6 @@ const CATEGORIES: Array<{
   { id: "audio", label: "Audio", icon: Headphones },
   { id: "microphone", label: "Microphone", icon: Mic },
   { id: "hotkeys", label: "Hotkeys", icon: Keyboard },
-  { id: "voice_triggers", label: "Voice Triggers", icon: Sliders },
   { id: "game_detection", label: "Game Detection", icon: Gamepad2 },
   { id: "storage", label: "Storage", icon: HardDrive },
   { id: "performance", label: "Performance", icon: Cpu },
@@ -637,38 +634,6 @@ export function SettingsView({
                 <span>Apply Shortcuts</span>
               </button>
             </div>
-          </div>
-        )}
-
-        {activeCategory === "voice_triggers" && (
-          <div className="space-y-3">
-            <ToggleRow
-              label="Enable Local Voice Activation"
-              description="Offline speech recognition is not included in this build yet."
-              disabled
-              checked={draft.voice_triggers.enabled}
-              onChange={(val) =>
-                commit({
-                  ...draft,
-                  voice_triggers: { ...draft.voice_triggers, enabled: val },
-                })
-              }
-            />
-            <ToggleRow
-              label="Push-to-Listen Mode"
-              description="Unavailable until local speech recognition is implemented."
-              disabled
-              checked={draft.voice_triggers.push_to_listen}
-              onChange={(val) =>
-                commit({
-                  ...draft,
-                  voice_triggers: {
-                    ...draft.voice_triggers,
-                    push_to_listen: val,
-                  },
-                })
-              }
-            />
           </div>
         )}
 

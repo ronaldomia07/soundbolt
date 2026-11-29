@@ -10,7 +10,6 @@ import {
   GameProfilesView,
   KeybindsView,
   MySoundsView,
-  VoiceTriggersView,
 } from "./views/FoundationViews";
 import { soundboltApi } from "./lib/tauriBridge";
 import type {
@@ -406,13 +405,6 @@ export function App() {
             <AudioMixerView
               settings={settings}
               audioDevices={audioDevices}
-              onSaveSettings={handleSaveSettings}
-            />
-          )}
-
-          {activeSection === "voice_triggers" && (
-            <VoiceTriggersView
-              settings={settings}
               onSaveSettings={handleSaveSettings}
             />
           )}

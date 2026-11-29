@@ -5,7 +5,6 @@ export type NavSection =
   | "keybinds"
   | "game_profiles"
   | "audio_mixer"
-  | "voice_triggers"
   | "settings";
 
 export type SettingsCategory =

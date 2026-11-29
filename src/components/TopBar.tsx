@@ -48,10 +48,6 @@ const SECTION_META: Record<
     title: "Audio Mixer",
     subtitle: "Dual-bus routing to Personal Output and Virtual Microphone",
   },
-  voice_triggers: {
-    title: "Voice Triggers",
-    subtitle: "Optional local speech phrase triggers (privacy-first)",
-  },
   settings: {
     title: "Settings",
     subtitle: "Windows startup, tray behavior, audio, hotkeys, and storage",

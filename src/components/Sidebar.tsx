@@ -7,7 +7,6 @@ import {
   Home,
   Keyboard,
   LayoutGrid,
-  Mic,
   Settings,
   Zap,
 } from "lucide-react";
@@ -34,7 +33,6 @@ const NAV_ITEMS: Array<{
   { id: "keybinds", label: "Keybinds", icon: Keyboard },
   { id: "game_profiles", label: "Game Profiles", icon: Gamepad2 },
   { id: "audio_mixer", label: "Audio Mixer", icon: AudioLines },
-  { id: "voice_triggers", label: "Voice Triggers", icon: Mic },
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
