@@ -1,5 +1,5 @@
 use chrono::Utc;
-use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
+use rodio::{Decoder, OutputStream, Sink};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -8,7 +8,7 @@ use std::{
     fs::{self, File},
     io::BufReader,
     path::PathBuf,
-    sync::Mutex,
+    sync::{mpsc, Mutex},
 };
 use tauri::{Emitter, Manager, State};
 use tauri::menu::{Menu, MenuItem};
@@ -334,7 +334,6 @@ fn play_sound(id:String,state:State<'_,AppState>) -> Result<(),String> {
     let mut guard=state.audio.lock().map_err(|e|e.to_string())?;
     if guard.is_none(){*guard=Some(AudioEngine::new()?);}
     let engine=guard.as_mut().unwrap();
-    if let Some(old)=engine.sinks.remove(&id){old.stop();}
     engine.play(id.clone(),PathBuf::from(path),volume as f32)?;
     let db=state.db.lock().map_err(|e|e.to_string())?;
     db.execute("UPDATE sounds SET play_count=play_count+1 WHERE id=?1",params![id]).map_err(|e|e.to_string())?;
@@ -402,7 +401,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                         }
                     }
                     let _ = app.emit("soundbolt://emergency-mute", *muted);
-                }
+                };
             }
             "quit" => app.exit(0),
             _ => {}
