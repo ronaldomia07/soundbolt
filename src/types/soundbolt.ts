@@ -190,6 +190,10 @@ export interface EditWavInput {
   fade_in_ms: number;
   fade_out_ms: number;
   normalize: boolean;
+  speed_ratio: number;
+  gain_db: number;
+  remove_silence: boolean;
+  silence_threshold_db: number;
 }
 
 export interface NewGameProfileInput {
