@@ -246,9 +246,9 @@ fn export_settings_json(state: State<'_, AppState>) -> Result<String,String> {
 }
 
 #[tauri::command]
-fn import_settings_json(json: String, state: State<'_, AppState>) -> Result<Value,String> {
+fn import_settings_json(json: String, state: State<'_, AppState>, app: tauri::AppHandle) -> Result<Value,String> {
     let value:Value=serde_json::from_str(&json).map_err(|e|format!("Invalid settings JSON: {e}"))?;
-    update_settings(value.clone(),state)?;
+    update_settings(value.clone(),state,app)?;
     Ok(value)
 }
 
@@ -476,7 +476,7 @@ fn edit_wav(input: EditWavInput) -> Result<String,String> {
     let fade_in = ((input.fade_in_ms as u128 * spec.sample_rate as u128) / 1000).min(frame_count as u128) as usize;
     let fade_out = ((input.fade_out_ms as u128 * spec.sample_rate as u128) / 1000).min(frame_count as u128) as usize;
     let peak = output.iter().map(|s| (*s as i32).abs()).max().unwrap_or(0) as f64;
-    let gain = if input.normalize && peak > 0 { 32767.0 / peak } else { 1.0 };
+    let gain = if input.normalize && peak > 0.0 { 32767.0 / peak } else { 1.0 };
     for frame in 0..frame_count {
         let fade_in_gain = if fade_in > 0 && frame < fade_in { frame as f64 / fade_in as f64 } else { 1.0 };
         let fade_out_gain = if fade_out > 0 && frame >= frame_count.saturating_sub(fade_out) {
