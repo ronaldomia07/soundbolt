@@ -461,6 +461,7 @@ fn audio_routing_config(db: &Connection) -> AudioRoutingConfig {
 fn init_database(path: &PathBuf) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|e| e.to_string())?;
     conn.execute_batch("
+      PRAGMA foreign_keys=ON;
       PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS soundboards (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL, accent_color TEXT NOT NULL, sort_order INTEGER NOT NULL, created_at TEXT NOT NULL);
@@ -536,7 +537,7 @@ fn get_runtime_info(state: State<'_, AppState>, app: tauri::AppHandle) -> Value 
     json!({"version":env!("CARGO_PKG_VERSION"),"distribution_mode":if state.portable {"portable"} else {"installed"},
       "data_dir":state.data_dir.to_string_lossy(),"db_path":state.data_dir.join("soundbolt.db").to_string_lossy(),
       "os_platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"started_minimized":false,
-      "single_instance_protected":true,"autostart_enabled":app.autolaunch().is_enabled().unwrap_or(false),"emergency_muted":*state.emergency_muted.lock().unwrap(),
+      "single_instance_protected":true,"autostart_enabled":app.autolaunch().is_enabled().unwrap_or(false),"emergency_muted":state.emergency_muted.lock().map(|value| *value).unwrap_or(false),
       "hotkey_statuses":hotkey_statuses})
 }
 
@@ -982,14 +983,26 @@ fn register_default_shortcuts(app: &tauri::App) {
 
 #[tauri::command]
 fn create_game_profile(input: NewGameProfileInput, state: State<'_, AppState>) -> Result<Value,String> {
+    let name = input.name.trim();
+    let executable_input = input.executable_name.trim();
+    let executable_name = executable_input.rsplit(|character| character == '\\' || character == '/').next().unwrap_or(executable_input).trim();
+    if name.is_empty() { return Err("Enter a name for this game profile.".into()); }
+    if executable_name.is_empty() || !executable_name.to_ascii_lowercase().ends_with(".exe") {
+        return Err("Enter a Windows game executable name ending in .exe.".into());
+    }
+    if !input.personal_audio_enabled && !input.virtual_mic_enabled {
+        return Err("Enable at least one audio output for this game profile.".into());
+    }
     let id = format!("profile-{}", Uuid::new_v4());
     let created = now();
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let board_exists: i64 = db.query_row("SELECT COUNT(*) FROM soundboards WHERE id=?1", params![input.board_id], |r| r.get(0)).map_err(|e| e.to_string())?;
     if board_exists == 0 { return Err("Select an existing soundboard for this profile.".into()); }
+    let duplicate: i64 = db.query_row("SELECT COUNT(*) FROM game_profiles WHERE lower(executable_name)=lower(?1)", params![executable_name], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if duplicate > 0 { return Err("A game profile already uses this executable. Edit or delete that profile first.".into()); }
     db.execute("INSERT INTO game_profiles(id,name,executable_name,board_id,virtual_mic_enabled,personal_audio_enabled,voice_triggers_enabled,is_active,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,0,?8)",
-      params![id,input.name,input.executable_name,input.board_id,input.virtual_mic_enabled as i32,input.personal_audio_enabled as i32,input.voice_triggers_enabled as i32,created]).map_err(|e|e.to_string())?;
-    Ok(json!({"id":id,"name":input.name,"executable_name":input.executable_name,"board_id":input.board_id,
+      params![id,name,executable_name,input.board_id,input.virtual_mic_enabled as i32,input.personal_audio_enabled as i32,input.voice_triggers_enabled as i32,created]).map_err(|e|e.to_string())?;
+    Ok(json!({"id":id,"name":name,"executable_name":executable_name,"board_id":input.board_id,
       "virtual_mic_enabled":input.virtual_mic_enabled,"personal_audio_enabled":input.personal_audio_enabled,
       "voice_triggers_enabled":input.voice_triggers_enabled,"is_active":false,"created_at":created}))
 }
