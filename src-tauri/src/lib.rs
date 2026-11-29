@@ -424,7 +424,17 @@ fn audio_routing_config_from_settings(settings: &Value) -> AudioRoutingConfig {
 fn audio_routing_config(db: &Connection) -> AudioRoutingConfig {
     let raw = db.query_row("SELECT json FROM settings WHERE id=1", [], |r| r.get::<_,String>(0)).unwrap_or_default();
     let settings: Value = serde_json::from_str(&raw).unwrap_or_default();
-    audio_routing_config_from_settings(&settings)
+    let mut config = audio_routing_config_from_settings(&settings);
+    let profile_routes: Option<(i64,i64)> = db.query_row(
+        "SELECT personal_audio_enabled,virtual_mic_enabled FROM game_profiles WHERE is_active=1 LIMIT 1",
+        [],
+        |r| Ok((r.get(0)?,r.get(1)?))
+    ).optional().ok().flatten();
+    if let Some((personal_enabled,virtual_enabled)) = profile_routes {
+        config.route_to_personal &= personal_enabled != 0;
+        config.route_to_virtual &= virtual_enabled != 0;
+    }
+    config
 }
 
 fn init_database(path: &PathBuf) -> Result<Connection, String> {
@@ -519,11 +529,9 @@ fn get_settings(state: State<'_, AppState>) -> Result<Value,String> {
 #[tauri::command]
 fn update_settings(settings: Value, state: State<'_, AppState>, app: tauri::AppHandle) -> Result<Value,String> {
     let db=state.db.lock().map_err(|e|e.to_string())?;
-    let old_raw: String = db.query_row("SELECT json FROM settings WHERE id=1",[],|r|r.get(0)).unwrap_or_default();
-    let old_settings: Value = serde_json::from_str(&old_raw).unwrap_or_default();
-    let old_config = audio_routing_config_from_settings(&old_settings);
+    let old_config = audio_routing_config(&db);
     db.execute("INSERT INTO settings(id,json) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET json=excluded.json",params![settings.to_string()]).map_err(|e|e.to_string())?;
-    let new_config = audio_routing_config_from_settings(&settings);
+    let new_config = audio_routing_config(&db);
     drop(db);
     let device_config_changed = old_config.personal_device != new_config.personal_device
         || old_config.virtual_device != new_config.virtual_device
@@ -770,9 +778,24 @@ fn activate_game_profile(profile_id:String,state:State<'_,AppState>) -> Result<V
     tx.execute("UPDATE settings SET json=?1 WHERE id=1",params![settings.to_string()]).map_err(|e|e.to_string())?;
     tx.commit().map_err(|e|e.to_string())?;
     drop(db);
+    reconfigure_audio_for_active_profile(&state);
     get_game_profiles(state)
 }
 
+
+fn reconfigure_audio_for_active_profile(state: &AppState) {
+    let config = state.db.lock().ok().map(|db| audio_routing_config(&db));
+    let initially_muted = state.emergency_muted.lock().map(|value| *value).unwrap_or(false);
+    if let Ok(mut audio) = state.audio.lock() {
+        *audio = None;
+        if let Some(config) = config.filter(|config| config.route_to_virtual && config.microphone_enabled) {
+            match AudioEngine::new(config, initially_muted) {
+                Ok(engine) => *audio = Some(engine),
+                Err(error) => eprintln!("Soundbolt profile audio routing: {error}"),
+            }
+        }
+    }
+}
 
 fn stop_audio_state(state: &AppState) {
     if let Ok(mut audio) = state.audio.lock() {
@@ -1137,7 +1160,11 @@ fn start_game_detection(app: tauri::AppHandle) {
                                 .ok().and_then(|raw|serde_json::from_str(&raw).ok()).unwrap_or_default();
                             settings["general"]["active_board_id"] = Value::String(board_id);
                             let _ = tx.execute("UPDATE settings SET json=?1 WHERE id=1",params![settings.to_string()]);
-                            if tx.commit().is_ok() { let _ = app.emit("soundbolt://game-profile-changed", target); }
+                            if tx.commit().is_ok() {
+                                drop(db);
+                                reconfigure_audio_for_active_profile(&state);
+                                let _ = app.emit("soundbolt://game-profile-changed", target);
+                            }
                         }
                     }
                 }
