@@ -381,9 +381,8 @@ export function SettingsView({
               }
             />
             <ToggleRow
-              label="Output Peak Limiter"
-              description="Not implemented yet — the current mixer does not apply a master limiter."
-              disabled
+              label="Output Peak Ceiling"
+              description="Caps soundboard playback peaks at 98% to reduce full-scale digital clipping. This is a safety ceiling, not a loudness compressor."
               checked={draft.audio.limiter_enabled}
               onChange={(val) =>
                 commit({
