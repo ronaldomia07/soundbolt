@@ -108,6 +108,30 @@ export function App() {
       })
       .then((u) => unlisteners.push(u));
 
+    soundboltApi
+      .listenEvent<string>("soundbolt://game-profile-changed", async (profileId) => {
+        try {
+          const [nextProfiles, nextSettings] = await Promise.all([
+            soundboltApi.getGameProfiles(),
+            soundboltApi.getSettings(),
+          ]);
+          setProfiles(nextProfiles);
+          const profile = nextProfiles.find((item) => item.id === profileId);
+          if (profile) {
+            const updated = {
+              ...nextSettings,
+              general: { ...nextSettings.general, active_board_id: profile.board_id },
+            };
+            await soundboltApi.updateSettings(updated);
+            setSettings(updated);
+            showToast(`Auto-switched to ${profile.name}`);
+          }
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : "Game profile switch failed");
+        }
+      })
+      .then((u) => unlisteners.push(u));
+
     return () => {
       mounted = false;
       unlisteners.forEach((u) => u());
