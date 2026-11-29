@@ -87,7 +87,7 @@ impl<S: Source<Item = f32>> PeakLimiter<S> {
         let channels = source.channels().max(1) as usize;
         let sample_rate = source.sample_rate().max(1) as usize;
         let lookahead_samples = ((sample_rate * 5 / 1000).max(1) * channels).max(1);
-        let release_coefficient = (-1.0_f32 / (sample_rate as f32 * 0.05)).exp();
+        let release_coefficient = (-1.0_f32 / (sample_rate as f32 * channels as f32 * 0.05)).exp();
         Self {
             source,
             lookahead: VecDeque::with_capacity(lookahead_samples + 1),
@@ -133,9 +133,7 @@ impl<S> Source for PeakLimiter<S>
 where
     S: Source<Item = f32>,
 {
-    fn current_frame_len(&self) -> Option<usize> {
-        self.source.current_frame_len().map(|n| n.saturating_add(self.lookahead.len()))
-    }
+    fn current_frame_len(&self) -> Option<usize> { None }
     fn channels(&self) -> u16 { self.source.channels() }
     fn sample_rate(&self) -> u32 { self.source.sample_rate() }
     fn total_duration(&self) -> Option<Duration> { self.source.total_duration() }
@@ -1439,7 +1437,7 @@ mod profile_detection_tests {
 
 fn start_audio_recovery(app: tauri::AppHandle) {
     std::thread::spawn(move || {
-        let mut last_attempt = std::time::Instant::now() - Duration::from_secs(5);
+        let mut last_attempt = std::time::Instant::now();
         loop {
             std::thread::sleep(Duration::from_secs(1));
             let state = app.state::<AppState>();

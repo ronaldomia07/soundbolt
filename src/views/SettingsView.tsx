@@ -427,7 +427,7 @@ export function SettingsView({
             />
             <ToggleRow
               label="Output Peak Ceiling"
-              description="Caps soundboard playback peaks at 98% to reduce full-scale digital clipping. This is a safety ceiling, not a loudness compressor."
+              description="Uses 5 ms per-source look-ahead and a 50 ms gain release to control short peaks. This is not a post-mix loudness compressor."
               checked={draft.audio.limiter_enabled}
               onChange={(val) =>
                 commit({
@@ -438,8 +438,7 @@ export function SettingsView({
             />
             <ToggleRow
               label="Auto-Reconnect Disconnected Devices"
-              description="Not implemented yet — reconnect the selected device or restart audio manually."
-              disabled
+              description="Retries playback after output startup failures and automatically rebuilds microphone passthrough after input-stream errors. Some driver disconnects may only be detected on the next playback attempt."
               checked={draft.audio.auto_reconnect_devices}
               onChange={(val) =>
                 commit({
