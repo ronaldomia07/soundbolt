@@ -21,7 +21,8 @@ Soundbolt is a Windows-first soundboard desktop application built with Tauri 2, 
 - System tray, close-to-tray, single-instance behavior and startup settings
 - Manual and process-name game-profile switching with a desktop fallback that ignores the always-running Windows shell process
 - Per-game personal-output and virtual-microphone routing preferences, applied when a profile changes
-- 16-bit PCM WAV editing: trim, fades, peak normalization, gain adjustment, silence-frame removal and linked speed/pitch resampling
+- 16-bit PCM WAV editing: trim, fades, peak normalization, gain adjustment, silence-frame removal with boundary padding and linked speed/pitch resampling
+- Configurable 98% sample peak ceiling on soundboard playback, queued sounds, loops and microphone passthrough (not a post-mix look-ahead limiter)
 - Settings import/export and portable data-directory support
 - Windows CI pipeline for executable, NSIS/MSI installers and portable ZIP packaging
 - Native Rust unit tests for game-process matching and fallback selection
@@ -31,7 +32,7 @@ Soundbolt is a Windows-first soundboard desktop application built with Tauri 2, 
 - Local speech recognition and voice-trigger execution
 - Independent pitch shifting (the WAV editor's speed/pitch control is linked)
 - Full editor processing for MP3, OGG, FLAC and M4A, waveform editing and preview
-- A true post-mix master limiter and automatic recovery when an audio device is unplugged
+- A true post-mix look-ahead master limiter and automatic recovery when an audio device is unplugged
 - Clean-machine audio-device, microphone, installer and portable-package testing
 - Release signing and a published GitHub Release
 
