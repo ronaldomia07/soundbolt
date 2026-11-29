@@ -201,6 +201,7 @@ impl AudioEngine {
             let _ = ready_tx.send(Ok(()));
             let mut sinks: HashMap<String, ActivePlayback> = HashMap::new();
             let mut muted = false;
+            let mut current_microphone_gain = config.microphone_gain;
 
             while let Ok(command) = receiver.recv() {
                 match command {
@@ -282,8 +283,12 @@ impl AudioEngine {
                     AudioCommand::SetMuted(value) => {
                         muted = value;
                         if muted { for (_, active) in sinks.drain() { for sink in active.sinks { sink.stop(); } } }
+                        if let Some(sink) = mic_sink.as_ref() {
+                            sink.set_volume(if muted { 0.0 } else { current_microphone_gain.clamp(0.0,1.0) });
+                        }
                     }
                     AudioCommand::UpdateGains { personal_gain, virtual_gain, microphone_gain } => {
+                        current_microphone_gain = microphone_gain;
                         for (_, _, gain, is_virtual) in &mut outputs {
                             *gain = if *is_virtual { virtual_gain } else { personal_gain };
                         }
@@ -292,7 +297,7 @@ impl AudioEngine {
                                 sink.set_volume((active.sound_volume * *gain).clamp(0.0,1.0));
                             }
                         }
-                        if let Some(sink) = mic_sink.as_ref() { sink.set_volume(microphone_gain.clamp(0.0,1.0)); }
+                        if let Some(sink) = mic_sink.as_ref() { sink.set_volume(if muted { 0.0 } else { microphone_gain.clamp(0.0,1.0) }); }
                     }
                 }
             }
