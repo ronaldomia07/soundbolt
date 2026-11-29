@@ -355,7 +355,7 @@ export function App() {
           )}
 
           {activeSection === "online_library" && (
-            <OnlineLibraryView settings={settings} />
+            <OnlineLibraryView settings={settings} onImportLocalFiles={handleImportLocalFiles} />
           )}
 
           {activeSection === "my_sounds" && (

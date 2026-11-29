@@ -711,8 +711,7 @@ export function SettingsView({
           <div className="space-y-3">
             <ToggleRow
               label="Myinstants Provider"
-              description="Provider adapter and authorization are not configured in this build."
-              disabled
+              description="Enable the official Myinstants search shortcut. API integration requires provider approval and attribution."
               checked={draft.online_libraries.myinstants_enabled}
               onChange={(val) =>
                 commit({
@@ -726,8 +725,7 @@ export function SettingsView({
             />
             <ToggleRow
               label="Voicy Provider"
-              description="Provider adapter and API authorization are not configured in this build."
-              disabled
+              description="Enable the official Voicy browser shortcut. In-app search requires an API key from Voicy."
               checked={draft.online_libraries.voicy_enabled}
               onChange={(val) =>
                 commit({
@@ -741,8 +739,7 @@ export function SettingsView({
             />
             <ToggleRow
               label="101Soundboards Provider"
-              description="A supported public search/download adapter is not configured in this build."
-              disabled
+              description="Enable the official 101Soundboards browser shortcut. General-purpose public sound-download API is not documented."
               checked={draft.online_libraries.soundboards101_enabled}
               onChange={(val) =>
                 commit({
@@ -755,9 +752,8 @@ export function SettingsView({
               }
             />
             <ToggleRow
-              label="Cache Streamed Sounds Locally"
-              description="Unavailable until an online sound provider is integrated."
-              disabled
+              label="Cache Imported Sounds Locally"
+              description="Keep sounds you explicitly download from providers in your local Soundbolt library."
               checked={draft.online_libraries.cache_streamed_sounds}
               onChange={(val) =>
                 commit({
