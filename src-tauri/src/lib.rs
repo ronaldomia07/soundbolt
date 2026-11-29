@@ -266,15 +266,24 @@ fn row_sound(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 
 #[tauri::command]
 fn get_runtime_info(state: State<'_, AppState>, app: tauri::AppHandle) -> Value {
+    let hotkey_statuses = [
+        ("toggle_window", "Ctrl+Shift+S", "CTRL+SHIFT+S"),
+        ("stop_all", "Ctrl+Shift+X", "CTRL+SHIFT+X"),
+        ("emergency_mute", "Ctrl+Shift+M", "CTRL+SHIFT+M"),
+    ].iter().map(|(action, label, accelerator)| {
+        let registered = app.global_shortcut().is_registered(*accelerator);
+        json!({
+            "action": action,
+            "shortcut": label,
+            "registered": registered,
+            "error": if registered { Value::Null } else { json!("Could not register; this shortcut may already be in use.") }
+        })
+    }).collect::<Vec<_>>();
     json!({"version":env!("CARGO_PKG_VERSION"),"distribution_mode":if state.portable {"portable"} else {"installed"},
       "data_dir":state.data_dir.to_string_lossy(),"db_path":state.data_dir.join("soundbolt.db").to_string_lossy(),
       "os_platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"started_minimized":false,
       "single_instance_protected":true,"autostart_enabled":app.autolaunch().is_enabled().unwrap_or(false),"emergency_muted":*state.emergency_muted.lock().unwrap(),
-      "hotkey_statuses":[
-        {"action":"toggle_window","shortcut":"Ctrl+Shift+S","registered":false,"error":"Global shortcut registration is not enabled yet"},
-        {"action":"stop_all","shortcut":"Ctrl+Shift+X","registered":false,"error":"Global shortcut registration is not enabled yet"},
-        {"action":"emergency_mute","shortcut":"Ctrl+Shift+M","registered":false,"error":"Global shortcut registration is not enabled yet"}
-      ]})
+      "hotkey_statuses":hotkey_statuses})
 }
 
 #[tauri::command]
