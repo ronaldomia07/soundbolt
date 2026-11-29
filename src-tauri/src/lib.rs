@@ -498,7 +498,10 @@ fn trigger_sound_shortcut(app: &tauri::AppHandle, shortcut: &str, pressed: bool)
             r.get::<_,String>(3)?,
             r.get::<_,String>(4)?
         ))) { Ok(rows) => rows, Err(_) => return };
-        rows.filter_map(Result::ok).find(|row| normalize_shortcut(&row.4) == normalize_shortcut(shortcut))
+        let matched = rows
+            .filter_map(Result::ok)
+            .find(|row| normalize_shortcut(&row.4) == normalize_shortcut(shortcut));
+        matched
     };
     let Some((id, path, volume, mode, _)) = sound else { return; };
     if path.is_empty() { return; }
