@@ -15,6 +15,7 @@ import {
 import type {
   AppRuntimeInfo,
   AppSettings,
+  AudioDevice,
   GameProfile,
   SoundItem,
   Soundboard,
@@ -394,11 +395,14 @@ export function GameProfilesView({
 
 export function AudioMixerView({
   settings,
+  audioDevices,
   onSaveSettings,
 }: {
   settings: AppSettings;
+  audioDevices: AudioDevice[];
   onSaveSettings: (next: AppSettings) => Promise<void>;
 }) {
+  const outputDevices = audioDevices.filter((device) => device.direction === "output");
   const faders = [
     {
       label: "Master Volume",
@@ -440,16 +444,6 @@ export function AudioMixerView({
           audio: { ...settings.audio, virtual_mic_volume: val },
         }),
     },
-    {
-      label: "Real Mic Passthrough",
-      value: settings.microphone.real_mic_volume,
-      icon: Mic,
-      onChange: (val: number) =>
-        onSaveSettings({
-          ...settings,
-          microphone: { ...settings.microphone, real_mic_volume: val },
-        }),
-    },
   ];
 
   return (
@@ -465,6 +459,27 @@ export function AudioMixerView({
           are not connected in this build.
         </p>
 
+        <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2">
+          <label className="space-y-1 text-xs text-zinc-300">
+            Personal playback device
+            <select value={settings.audio.personal_output_device} onChange={(e) => onSaveSettings({ ...settings, audio: { ...settings.audio, personal_output_device: e.target.value } })} className="w-full rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-white">
+              <option value="Default Windows Playback Device">Default Windows Playback Device</option>
+              {outputDevices.map((device) => <option key={device.name} value={device.name}>{device.name}{device.is_default ? " (Default)" : ""}</option>)}
+            </select>
+          </label>
+          <label className="space-y-1 text-xs text-zinc-300">
+            Virtual microphone playback endpoint
+            <select value={settings.audio.virtual_mic_device} onChange={(e) => onSaveSettings({ ...settings, audio: { ...settings.audio, virtual_mic_device: e.target.value } })} className="w-full rounded-lg border border-[#303449] bg-[#0D0E15] px-3 py-2 text-white">
+              {!outputDevices.some((device) => device.name === settings.audio.virtual_mic_device) && <option value={settings.audio.virtual_mic_device}>{settings.audio.virtual_mic_device} (not detected)</option>}
+              {outputDevices.map((device) => <option key={device.name} value={device.name}>{device.name}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-5 text-xs text-zinc-300">
+          <label className="inline-flex items-center gap-2"><input type="checkbox" checked={settings.audio.route_to_personal} onChange={(e) => onSaveSettings({ ...settings, audio: { ...settings.audio, route_to_personal: e.target.checked } })} /> Route to headphones / speakers</label>
+          <label className="inline-flex items-center gap-2"><input type="checkbox" checked={settings.audio.route_to_virtual_mic} onChange={(e) => onSaveSettings({ ...settings, audio: { ...settings.audio, route_to_virtual_mic: e.target.checked } })} /> Route to virtual microphone</label>
+        </div>
+        <p className="mt-3 text-[11px] text-zinc-500">Virtual microphone routing sends sound effects to a playback endpoint such as VB-CABLE Input. Install a compatible virtual audio driver separately and select its playback endpoint. Real microphone passthrough and mixing are not implemented yet.</p>
         <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5">
           {faders.map((f) => {
             const Icon = f.icon;
