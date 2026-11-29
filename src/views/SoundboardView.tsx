@@ -31,6 +31,7 @@ interface SoundboardViewProps {
   onUpdateSound: (patch: UpdateSoundInput) => Promise<void>;
   onDeleteSound: (id: string) => Promise<void>;
   onTriggerPreviewNotice: (sound: SoundItem) => void;
+  onStopSound: (id: string) => Promise<void>;
 }
 
 const PLAYBACK_MODES: Array<{ value: PlaybackMode; label: string }> = [
@@ -54,6 +55,7 @@ export function SoundboardView({
   onUpdateSound,
   onDeleteSound,
   onTriggerPreviewNotice,
+  onStopSound,
 }: SoundboardViewProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -287,10 +289,13 @@ export function SoundboardView({
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveTileId((cur) =>
-                          cur === sound.id ? null : sound.id,
-                        );
-                        onTriggerPreviewNotice(sound);
+                        if (isSelected) {
+                          void onStopSound(sound.id);
+                          setActiveTileId(null);
+                        } else {
+                          setActiveTileId(sound.id);
+                          onTriggerPreviewNotice(sound);
+                        }
                       }}
                       className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#E11D48]/35 bg-[#E11D48]/14 text-[#F43F5E] transition hover:bg-[#E11D48] hover:text-white"
                       title="Trigger sound"
