@@ -38,13 +38,25 @@ struct AudioRoutingConfig {
 
 struct MicrophoneSource {
     buffer: Arc<Mutex<VecDeque<f32>>>,
+    local_buffer: VecDeque<f32>,
     sample_rate: u32,
 }
 
 impl Iterator for MicrophoneSource {
     type Item = f32;
     fn next(&mut self) -> Option<Self::Item> {
-        Some(self.buffer.lock().ok()?.pop_front().unwrap_or(0.0))
+        if self.local_buffer.is_empty() {
+            if let Ok(mut shared) = self.buffer.lock() {
+                for _ in 0..256 {
+                    if let Some(sample) = shared.pop_front() {
+                        self.local_buffer.push_back(sample);
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+        Some(self.local_buffer.pop_front().unwrap_or(0.0))
     }
 }
 
@@ -190,7 +202,7 @@ impl AudioEngine {
                     match Sink::try_new(handle) {
                         Ok(sink) => {
                             sink.set_volume(if initially_muted { 0.0 } else { config.microphone_gain.clamp(0.0,1.0) });
-                            sink.append(MicrophoneSource { buffer, sample_rate });
+                            sink.append(MicrophoneSource { buffer, local_buffer: VecDeque::with_capacity(256), sample_rate });
                             mic_sink = Some(sink);
                             mic_stream = Some(input_stream);
                         }
