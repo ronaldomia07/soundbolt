@@ -1,0 +1,544 @@
+import {
+  CheckCircle2,
+  FolderPlus,
+  Gamepad2,
+  Globe,
+  Headphones,
+  Keyboard,
+  Mic,
+  MousePointerClick,
+  ShieldAlert,
+  Sliders,
+  Trash2,
+} from "lucide-react";
+import type {
+  AppRuntimeInfo,
+  AppSettings,
+  GameProfile,
+  SoundItem,
+  Soundboard,
+} from "../types/soundbolt";
+
+export function OnlineLibraryView({
+  settings,
+}: {
+  settings: AppSettings;
+}) {
+  const providers = [
+    {
+      name: "Myinstants",
+      enabled: settings.online_libraries.myinstants_enabled,
+      status: "Provider adapter scheduled for Milestone 4",
+    },
+    {
+      name: "Voicy",
+      enabled: settings.online_libraries.voicy_enabled,
+      status: "Provider adapter scheduled for Milestone 4",
+    },
+    {
+      name: "101Soundboards",
+      enabled: settings.online_libraries.soundboards101_enabled,
+      status: "Provider adapter scheduled for Milestone 4",
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-2xl border border-[#232636] bg-[#11131C] p-6">
+        <div className="flex items-start gap-3">
+          <Globe className="mt-0.5 h-5 w-5 text-[#F43F5E]" />
+          <div>
+            <h2 className="text-base font-semibold text-white">
+              Online Sound Libraries
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+              Soundbolt’s provider architecture is configured for Myinstants,
+              Voicy, and 101Soundboards with Terms-of-Service compliance,
+              streaming playback, and graceful fallback when a provider is
+              unavailable. Provider adapters activate in Milestone 4.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {providers.map((p) => (
+          <div
+            key={p.name}
+            className="rounded-xl border border-[#212434] bg-[#11131C] p-5"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-white">{p.name}</h3>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase ${
+                  p.enabled
+                    ? "bg-emerald-500/15 text-emerald-300"
+                    : "bg-zinc-800 text-zinc-400"
+                }`}
+              >
+                {p.enabled ? "Enabled" : "Disabled"}
+              </span>
+            </div>
+            <p className="mt-2 text-xs text-zinc-400">{p.status}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function MySoundsView({
+  sounds,
+  searchQuery,
+  onImportLocalFiles,
+  onDeleteSound,
+}: {
+  sounds: SoundItem[];
+  searchQuery: string;
+  onImportLocalFiles: () => void;
+  onDeleteSound: (id: string) => Promise<void>;
+}) {
+  const q = searchQuery.trim().toLowerCase();
+  const filtered = sounds.filter(
+    (s) =>
+      !q ||
+      s.name.toLowerCase().includes(q) ||
+      (s.file_path?.toLowerCase().includes(q) ?? false),
+  );
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#212434] bg-[#11131C] p-5">
+        <div>
+          <h2 className="text-sm font-semibold text-white">
+            Local Audio Library ({sounds.length})
+          </h2>
+          <p className="mt-0.5 text-xs text-zinc-400">
+            Supports MP3, WAV, OGG, FLAC, and M4A referenced directly in place.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onImportLocalFiles}
+          className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#E11D48] px-4 text-xs font-semibold text-white hover:bg-[#F43F5E]"
+        >
+          <FolderPlus className="h-4 w-4" />
+          <span>Import Local Files</span>
+        </button>
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-[#272B3D] bg-[#10121B] p-12 text-center text-xs text-zinc-400">
+          No local audio files imported yet. Click &ldquo;Import Local
+          Files&rdquo; to reference audio from disk.
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-[#212434] bg-[#11131C]">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-[#1E2231] bg-[#0D0E15] text-[11px] uppercase tracking-wider text-zinc-400">
+              <tr>
+                <th className="px-4 py-3">Name</th>
+                <th className="px-4 py-3">Format</th>
+                <th className="px-4 py-3">File Path</th>
+                <th className="px-4 py-3">Hotkey</th>
+                <th className="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#1A1D2B]">
+              {filtered.map((s) => (
+                <tr key={s.id} className="hover:bg-[#151825]">
+                  <td className="px-4 py-3 font-medium text-white">{s.name}</td>
+                  <td className="px-4 py-3 text-zinc-400">{s.source_label}</td>
+                  <td className="max-w-xs truncate px-4 py-3 font-mono text-[11px] text-zinc-500">
+                    {s.file_path ?? "—"}
+                  </td>
+                  <td className="px-4 py-3 font-mono text-zinc-300">
+                    {s.hotkey ?? "—"}
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() => onDeleteSound(s.id)}
+                      className="rounded p-1 text-zinc-500 hover:text-rose-400"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function KeybindsView({
+  runtimeInfo,
+  sounds,
+}: {
+  runtimeInfo: AppRuntimeInfo | null;
+  sounds: SoundItem[];
+}) {
+  const boundSounds = sounds.filter((s) => s.hotkey || s.mouse_button);
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-xl border border-[#212434] bg-[#11131C] p-5">
+        <h2 className="text-sm font-semibold text-white">
+          Global System Shortcuts
+        </h2>
+        <p className="mt-0.5 text-xs text-zinc-400">
+          Live registration status reported by the Windows Tauri global shortcut
+          service.
+        </p>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+          {(runtimeInfo?.hotkey_statuses ?? []).map((hk) => (
+            <div
+              key={hk.action}
+              className="rounded-xl border border-[#222638] bg-[#0D0E15] p-4"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold capitalize text-white">
+                  {hk.action.replace("_", " ")}
+                </span>
+                {hk.registered ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                ) : (
+                  <ShieldAlert className="h-4 w-4 text-amber-400" />
+                )}
+              </div>
+              <div className="mt-2">
+                <kbd className="rounded border border-[#2C3147] bg-[#151824] px-2 py-1 font-mono text-xs text-zinc-100">
+                  {hk.shortcut}
+                </kbd>
+              </div>
+              {hk.error && (
+                <p className="mt-2 text-[11px] text-amber-300">{hk.error}</p>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-[#212434] bg-[#11131C] p-5">
+        <h3 className="text-sm font-semibold text-white">
+          Sound & Mouse Bindings ({boundSounds.length})
+        </h3>
+        {boundSounds.length === 0 ? (
+          <p className="mt-3 text-xs text-zinc-400">
+            Assign keyboard or mouse side-button shortcuts directly on any sound
+            tile in the Soundboard view.
+          </p>
+        ) : (
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {boundSounds.map((s) => (
+              <div
+                key={s.id}
+                className="flex items-center justify-between rounded-lg border border-[#222638] bg-[#0D0E15] px-3.5 py-2.5 text-xs"
+              >
+                <span className="font-medium text-white">{s.name}</span>
+                <div className="flex items-center gap-2">
+                  {s.hotkey && (
+                    <span className="inline-flex items-center gap-1 rounded bg-[#161926] px-2 py-0.5 font-mono text-[11px] text-zinc-200">
+                      <Keyboard className="h-3 w-3 text-[#F43F5E]" />
+                      {s.hotkey}
+                    </span>
+                  )}
+                  {s.mouse_button && (
+                    <span className="inline-flex items-center gap-1 rounded bg-[#161926] px-2 py-0.5 font-mono text-[11px] text-zinc-200">
+                      <MousePointerClick className="h-3 w-3 text-sky-400" />
+                      {s.mouse_button}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function GameProfilesView({
+  profiles,
+  soundboards,
+  onActivateProfile,
+}: {
+  profiles: GameProfile[];
+  soundboards: Soundboard[];
+  onActivateProfile: (id: string) => Promise<void>;
+}) {
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+      {profiles.map((profile) => {
+        const board = soundboards.find((b) => b.id === profile.board_id);
+        return (
+          <div
+            key={profile.id}
+            className={`flex flex-col justify-between rounded-xl border p-5 transition ${
+              profile.is_active
+                ? "border-[#E11D48] bg-[#141622] shadow-[0_0_24px_rgba(225,29,72,0.16)]"
+                : "border-[#212434] bg-[#11131C]"
+            }`}
+          >
+            <div>
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-2 text-sm font-semibold text-white">
+                  <Gamepad2 className="h-4 w-4 text-[#F43F5E]" />
+                  {profile.name}
+                </span>
+                {profile.is_active && (
+                  <span className="rounded-full bg-[#E11D48] px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                    Active
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 font-mono text-[11px] text-zinc-400">
+                {profile.executable_name}
+              </p>
+
+              <div className="mt-4 space-y-1.5 text-xs text-zinc-300">
+                <div>
+                  Board:{" "}
+                  <strong className="text-white">
+                    {board?.name ?? profile.board_id}
+                  </strong>
+                </div>
+                <div>
+                  Personal Audio:{" "}
+                  <span className="text-zinc-400">
+                    {profile.personal_audio_enabled ? "Enabled" : "Disabled"}
+                  </span>
+                </div>
+                <div>
+                  Virtual Mic:{" "}
+                  <span className="text-zinc-400">
+                    {profile.virtual_mic_enabled ? "Enabled" : "Disabled"}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={profile.is_active}
+              onClick={() => onActivateProfile(profile.id)}
+              className={`mt-5 h-9 w-full rounded-lg text-xs font-semibold transition ${
+                profile.is_active
+                  ? "cursor-default border border-[#E11D48]/30 bg-[#E11D48]/12 text-[#FB7185]"
+                  : "bg-[#1C2030] text-zinc-100 hover:bg-[#E11D48] hover:text-white"
+              }`}
+            >
+              {profile.is_active ? "Currently Active" : "Activate Profile"}
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function AudioMixerView({
+  settings,
+  onSaveSettings,
+}: {
+  settings: AppSettings;
+  onSaveSettings: (next: AppSettings) => Promise<void>;
+}) {
+  const faders = [
+    {
+      label: "Master Volume",
+      value: settings.audio.master_volume,
+      icon: Sliders,
+      onChange: (val: number) =>
+        onSaveSettings({
+          ...settings,
+          audio: { ...settings.audio, master_volume: val },
+        }),
+    },
+    {
+      label: "Sound Effects Bus",
+      value: settings.audio.sound_effects_volume,
+      icon: Sliders,
+      onChange: (val: number) =>
+        onSaveSettings({
+          ...settings,
+          audio: { ...settings.audio, sound_effects_volume: val },
+        }),
+    },
+    {
+      label: "Personal Output",
+      value: settings.audio.personal_output_volume,
+      icon: Headphones,
+      onChange: (val: number) =>
+        onSaveSettings({
+          ...settings,
+          audio: { ...settings.audio, personal_output_volume: val },
+        }),
+    },
+    {
+      label: "Virtual Mic Output",
+      value: settings.audio.virtual_mic_volume,
+      icon: Mic,
+      onChange: (val: number) =>
+        onSaveSettings({
+          ...settings,
+          audio: { ...settings.audio, virtual_mic_volume: val },
+        }),
+    },
+    {
+      label: "Real Mic Passthrough",
+      value: settings.microphone.real_mic_volume,
+      icon: Mic,
+      onChange: (val: number) =>
+        onSaveSettings({
+          ...settings,
+          microphone: { ...settings.microphone, real_mic_volume: val },
+        }),
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-xl border border-[#212434] bg-[#11131C] p-5">
+        <h2 className="text-sm font-semibold text-white">
+          Mixer Buses & Gain Staging
+        </h2>
+        <p className="mt-0.5 text-xs text-zinc-400">
+          All bus levels and routing switches persist to SQLite and feed the
+          Milestone 2 Rust CPAL/WASAPI mixer.
+        </p>
+
+        <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5">
+          {faders.map((f) => {
+            const Icon = f.icon;
+            return (
+              <div
+                key={f.label}
+                className="rounded-xl border border-[#222638] bg-[#0D0E15] p-4"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold text-zinc-200">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Icon className="h-3.5 w-3.5 text-[#F43F5E]" />
+                    {f.label}
+                  </span>
+                  <span className="font-mono text-[#FB7185]">{f.value}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={f.value}
+                  onChange={(e) => f.onChange(Number(e.target.value))}
+                  className="sb-slider mt-4 w-full"
+                />
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function VoiceTriggersView({
+  settings,
+  onSaveSettings,
+}: {
+  settings: AppSettings;
+  onSaveSettings: (next: AppSettings) => Promise<void>;
+}) {
+  return (
+    <div className="space-y-4 rounded-xl border border-[#212434] bg-[#11131C] p-6">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h2 className="text-base font-semibold text-white">
+            Local Voice Activation
+          </h2>
+          <p className="mt-1 text-xs text-zinc-400">
+            Voice recognition is optional, runs locally for privacy, and stays
+            disabled until enabled here (Milestone 6).
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            onSaveSettings({
+              ...settings,
+              voice_triggers: {
+                ...settings.voice_triggers,
+                enabled: !settings.voice_triggers.enabled,
+              },
+            })
+          }
+          className={`h-9 rounded-lg px-4 text-xs font-semibold transition ${
+            settings.voice_triggers.enabled
+              ? "bg-[#E11D48] text-white"
+              : "border border-[#2A2E42] bg-[#161925] text-zinc-300"
+          }`}
+        >
+          {settings.voice_triggers.enabled ? "Enabled" : "Disabled"}
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 pt-2 sm:grid-cols-2">
+        <div className="rounded-xl border border-[#222638] bg-[#0D0E15] p-4">
+          <div className="flex justify-between text-xs font-semibold text-zinc-200">
+            <span>Confidence Threshold</span>
+            <span className="font-mono text-[#FB7185]">
+              {Math.round(settings.voice_triggers.confidence_threshold * 100)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={50}
+            max={95}
+            value={Math.round(
+              settings.voice_triggers.confidence_threshold * 100,
+            )}
+            onChange={(e) =>
+              onSaveSettings({
+                ...settings,
+                voice_triggers: {
+                  ...settings.voice_triggers,
+                  confidence_threshold: Number(e.target.value) / 100,
+                },
+              })
+            }
+            className="sb-slider mt-3 w-full"
+          />
+        </div>
+
+        <div className="rounded-xl border border-[#222638] bg-[#0D0E15] p-4">
+          <div className="flex justify-between text-xs font-semibold text-zinc-200">
+            <span>Activation Cooldown</span>
+            <span className="font-mono text-[#FB7185]">
+              {settings.voice_triggers.cooldown_ms} ms
+            </span>
+          </div>
+          <input
+            type="range"
+            min={250}
+            max={5000}
+            step={250}
+            value={settings.voice_triggers.cooldown_ms}
+            onChange={(e) =>
+              onSaveSettings({
+                ...settings,
+                voice_triggers: {
+                  ...settings.voice_triggers,
+                  cooldown_ms: Number(e.target.value),
+                },
+              })
+            }
+            className="sb-slider mt-3 w-full"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
