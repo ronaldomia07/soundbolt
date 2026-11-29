@@ -1012,6 +1012,74 @@ fn edit_wav(input: EditWavInput) -> Result<String,String> {
     Ok(input.destination_path)
 }
 
+fn select_game_profile(
+    profiles: &[(String, String)],
+    running: &HashSet<String>,
+    fallback: &str,
+) -> String {
+    profiles.iter()
+        .find(|(id, executable)| {
+            id != fallback
+                && !executable.trim().is_empty()
+                && !executable.eq_ignore_ascii_case("explorer.exe")
+                && running.contains(&executable.to_ascii_lowercase())
+        })
+        .map(|(id, _)| id.clone())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+#[cfg(test)]
+mod profile_detection_tests {
+    use super::select_game_profile;
+    use std::collections::HashSet;
+
+    fn running(names: &[&str]) -> HashSet<String> {
+        names.iter().map(|name| name.to_ascii_lowercase()).collect()
+    }
+
+    #[test]
+    fn desktop_shell_does_not_override_fallback_profile() {
+        let profiles = vec![
+            ("profile-default".into(), "explorer.exe".into()),
+            ("profile-game".into(), "game.exe".into()),
+        ];
+        assert_eq!(
+            select_game_profile(&profiles, &running(&["explorer.exe"]), "profile-default"),
+            "profile-default"
+        );
+    }
+
+    #[test]
+    fn running_game_wins_even_when_desktop_shell_is_running() {
+        let profiles = vec![
+            ("profile-default".into(), "explorer.exe".into()),
+            ("profile-game".into(), "game.exe".into()),
+        ];
+        assert_eq!(
+            select_game_profile(&profiles, &running(&["explorer.exe", "game.exe"]), "profile-default"),
+            "profile-game"
+        );
+    }
+
+    #[test]
+    fn process_matching_is_case_insensitive() {
+        let profiles = vec![("profile-game".into(), "GAME.EXE".into())];
+        assert_eq!(
+            select_game_profile(&profiles, &running(&["game.exe"]), "profile-default"),
+            "profile-game"
+        );
+    }
+
+    #[test]
+    fn unmatched_processes_return_the_configured_fallback() {
+        let profiles = vec![("profile-game".into(), "game.exe".into())];
+        assert_eq!(
+            select_game_profile(&profiles, &running(&["notepad.exe"]), "profile-default"),
+            "profile-default"
+        );
+    }
+}
+
 fn start_game_detection(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut system = System::new();
@@ -1036,16 +1104,7 @@ fn start_game_detection(app: tauri::AppHandle) {
                 let running: HashSet<String> = system.processes().values()
                     .map(|p| p.name().to_string_lossy().to_ascii_lowercase())
                     .collect();
-                // The fallback profile represents the desktop state, not a game process.
-                // Its default executable (explorer.exe) is almost always running, so matching it
-                // here would prevent real game profiles from ever being selected.
-                let target = profiles.iter()
-                    .find(|(id, exe)| id != &fallback
-                        && !exe.trim().is_empty()
-                        && !exe.eq_ignore_ascii_case("explorer.exe")
-                        && running.contains(&exe.to_ascii_lowercase()))
-                    .map(|(id, _)| id.clone())
-                    .unwrap_or(fallback);
+                let target = select_game_profile(&profiles, &running, &fallback);
                 let db = match state.db.lock() { Ok(db) => db, Err(_) => { std::thread::sleep(Duration::from_millis(interval)); continue; } };
                 let current: Option<(String,String)> = db.query_row(
                     "SELECT p.id,p.board_id FROM game_profiles p WHERE p.is_active=1 LIMIT 1", [], |r| Ok((r.get(0)?,r.get(1)?))
