@@ -264,7 +264,14 @@ export function App() {
           onSearchChange={setSearchQuery}
           emergencyMuted={emergencyMuted}
           onToggleEmergencyMute={handleToggleEmergencyMute}
-          onStopAll={() => showToast("Stop All Sounds triggered")}
+          onStopAll={async () => {
+            try {
+              await soundboltApi.stopAllSounds();
+              showToast("All sounds stopped");
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : "Could not stop sounds");
+            }
+          }}
           onHideToTray={() => soundboltApi.hideToTray()}
           runtimeInfo={runtimeInfo}
         />

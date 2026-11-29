@@ -18,6 +18,11 @@ This repository contains the Soundbolt dashboard and the first native desktop-ru
 - Settings import/export
 - Installed and portable data-directory selection
 
+### Verification
+- A Windows CI workflow builds the frontend and native Tauri executable on every pull request and feature-branch push.
+- The soundboard's play action invokes the native local playback command.
+- The global Stop All control invokes the native stop-all command.
+
 ### Planned / not implemented yet
 - Virtual microphone output and real microphone mixing
 - Multiple independently selectable audio output buses

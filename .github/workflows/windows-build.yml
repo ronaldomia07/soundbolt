@@ -1,0 +1,54 @@
+name: Windows desktop build
+
+on:
+  push:
+    branches:
+      - main
+      - feature/native-runtime-foundation
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build frontend
+        run: pnpm build
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build native Windows executable
+        run: pnpm tauri build --no-bundle
+
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: soundbolt-windows-x64
+          path: src-tauri/target/release/soundbolt.exe
+          if-no-files-found: error
+          retention-days: 14
