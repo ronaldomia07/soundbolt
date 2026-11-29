@@ -530,6 +530,12 @@ fn update_settings(settings: Value, state: State<'_, AppState>, app: tauri::AppH
     if let Ok(mut audio) = state.audio.lock() {
         if device_config_changed {
             *audio = None;
+            if new_config.route_to_virtual && new_config.microphone_enabled {
+                match AudioEngine::new(new_config.clone()) {
+                    Ok(engine) => *audio = Some(engine),
+                    Err(error) => eprintln!("Soundbolt microphone passthrough: {error}"),
+                }
+            }
         } else if let Some(engine) = audio.as_ref() {
             engine.update_gains(new_config.personal_gain,new_config.virtual_gain,new_config.microphone_gain);
         }
@@ -1092,6 +1098,16 @@ pub fn run() {
         fs::create_dir_all(&data_dir)?;
         let db=init_database(&data_dir.join("soundbolt.db")).map_err(std::io::Error::other)?;
         app.manage(AppState{db:Mutex::new(db),audio:Mutex::new(None),data_dir,emergency_muted:Mutex::new(false),portable});
+        {
+            let state = app.state::<AppState>();
+            let config = state.db.lock().ok().map(|db|audio_routing_config(&db));
+            if let Some(config) = config.filter(|config|config.route_to_virtual && config.microphone_enabled) {
+                match AudioEngine::new(config) {
+                    Ok(engine) => if let Ok(mut audio) = state.audio.lock() { *audio = Some(engine); },
+                    Err(error) => eprintln!("Soundbolt startup microphone passthrough: {error}"),
+                }
+            }
+        }
         build_tray(app)?;
         register_default_shortcuts(app);
         start_mouse_listener(app.handle().clone());
