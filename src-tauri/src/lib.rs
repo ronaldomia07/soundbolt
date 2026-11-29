@@ -21,6 +21,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 #[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct AudioRoutingConfig {
     personal_device: String,
     virtual_device: String,
@@ -35,6 +36,7 @@ struct AudioRoutingConfig {
     noise_gate_threshold: f32,
     latency_ms: u32,
     limiter_enabled: bool,
+    auto_reconnect: bool,
 }
 
 struct MicrophoneSource {
@@ -69,16 +71,32 @@ impl Source for MicrophoneSource {
 }
 
 
-// A low-cost safety ceiling for decoded soundboard audio. This runs in the
-// playback iterator, so it does not require a separate DSP thread or buffer.
+// Per-source look-ahead peak control. A short delay lets gain reduction
+// begin before a transient arrives; a slower release avoids abrupt pumping.
+// This protects each decoded stream, but is not a post-mix bus limiter.
 struct PeakLimiter<S> {
     source: S,
+    lookahead: VecDeque<f32>,
+    lookahead_samples: usize,
     ceiling: f32,
+    gain: f32,
+    release_coefficient: f32,
 }
 
-impl<S> PeakLimiter<S> {
+impl<S: Source<Item = f32>> PeakLimiter<S> {
     fn new(source: S) -> Self {
-        Self { source, ceiling: 0.98 }
+        let channels = source.channels().max(1) as usize;
+        let sample_rate = source.sample_rate().max(1) as usize;
+        let lookahead_samples = ((sample_rate * 5 / 1000).max(1) * channels).max(1);
+        let release_coefficient = (-1.0_f32 / (sample_rate as f32 * 0.05)).exp();
+        Self {
+            source,
+            lookahead: VecDeque::with_capacity(lookahead_samples + 1),
+            lookahead_samples,
+            ceiling: 0.98,
+            gain: 1.0,
+            release_coefficient,
+        }
     }
 }
 
@@ -89,11 +107,26 @@ where
     type Item = f32;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.source.next().map(|sample| sample.clamp(-self.ceiling, self.ceiling))
+        while self.lookahead.len() <= self.lookahead_samples {
+            match self.source.next() {
+                Some(sample) => self.lookahead.push_back(sample),
+                None => break,
+            }
+        }
+        let peak = self.lookahead.iter().fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        let target_gain = if peak > self.ceiling { self.ceiling / peak } else { 1.0 };
+        if target_gain < self.gain {
+            self.gain = target_gain;
+        } else {
+            self.gain = target_gain + (self.gain - target_gain) * self.release_coefficient;
+        }
+        self.lookahead.pop_front().map(|sample| sample * self.gain)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.source.size_hint()
+        let (lower, upper) = self.source.size_hint();
+        let buffered = self.lookahead.len();
+        (lower.saturating_add(buffered), upper.map(|n| n.saturating_add(buffered)))
     }
 }
 
@@ -101,7 +134,9 @@ impl<S> Source for PeakLimiter<S>
 where
     S: Source<Item = f32>,
 {
-    fn current_frame_len(&self) -> Option<usize> { self.source.current_frame_len() }
+    fn current_frame_len(&self) -> Option<usize> {
+        self.source.current_frame_len().map(|n| n.saturating_add(self.lookahead.len()))
+    }
     fn channels(&self) -> u16 { self.source.channels() }
     fn sample_rate(&self) -> u32 { self.source.sample_rate() }
     fn total_duration(&self) -> Option<Duration> { self.source.total_duration() }
@@ -131,6 +166,8 @@ enum AudioCommand {
 
 struct AudioEngine {
     sender: mpsc::Sender<AudioCommand>,
+    config: AudioRoutingConfig,
+    initially_muted: bool,
 }
 
 impl AudioEngine {
@@ -390,21 +427,47 @@ impl AudioEngine {
             }
         }).map_err(|e| format!("Could not start audio worker: {e}"))?;
         ready_rx.recv().map_err(|e| format!("Audio worker stopped during startup: {e}"))??;
-        Ok(Self { sender })
+        Ok(Self { sender, config, initially_muted })
     }
 
-    fn play(&self, id: String, path: PathBuf, volume: f32) -> Result<(), String> {
+    fn reconnect(&mut self) -> Result<(), String> {
+        let replacement = Self::new(self.config.clone(), self.initially_muted)?;
+        *self = replacement;
+        Ok(())
+    }
+
+    fn play_once(&self, id: String, path: PathBuf, volume: f32) -> Result<(), String> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         self.sender.send(AudioCommand::Play { id, path, volume, reply: reply_tx })
             .map_err(|e| format!("Audio worker unavailable: {e}"))?;
         reply_rx.recv().map_err(|e| format!("Audio worker did not return playback status: {e}"))?
     }
 
-    fn trigger(&self, id: String, path: PathBuf, volume: f32, mode: String, pressed: bool) -> Result<(), String> {
+    fn play(&mut self, id: String, path: PathBuf, volume: f32) -> Result<(), String> {
+        match self.play_once(id.clone(), path.clone(), volume) {
+            Err(error) if self.config.auto_reconnect && (error.starts_with("Audio playback failed:") || error.starts_with("Audio worker unavailable:") || error.starts_with("Audio worker did not return")) => {
+                self.reconnect()?;
+                self.play_once(id, path, volume)
+            }
+            result => result,
+        }
+    }
+
+    fn trigger_once(&self, id: String, path: PathBuf, volume: f32, mode: String, pressed: bool) -> Result<(), String> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         self.sender.send(AudioCommand::Trigger { id, path, volume, mode, pressed, reply: reply_tx })
             .map_err(|e| format!("Audio worker unavailable: {e}"))?;
         reply_rx.recv().map_err(|e| format!("Audio worker did not return trigger status: {e}"))?
+    }
+
+    fn trigger(&mut self, id: String, path: PathBuf, volume: f32, mode: String, pressed: bool) -> Result<(), String> {
+        match self.trigger_once(id.clone(), path.clone(), volume, mode.clone(), pressed) {
+            Err(error) if pressed && self.config.auto_reconnect && (error.starts_with("Audio playback failed:") || error.starts_with("Audio worker unavailable:") || error.starts_with("Audio worker did not return")) => {
+                self.reconnect()?;
+                self.trigger_once(id, path, volume, mode, pressed)
+            }
+            result => result,
+        }
     }
 
     fn stop_one(&self, id: String) { let _ = self.sender.send(AudioCommand::StopOne(id)); }
@@ -510,6 +573,7 @@ fn audio_routing_config_from_settings(settings: &Value) -> AudioRoutingConfig {
         noise_gate_threshold: 10f32.powf(settings.pointer("/microphone/noise_gate_threshold_db").and_then(Value::as_f64).unwrap_or(-48.0) as f32 / 20.0),
         latency_ms: settings.pointer("/audio/latency_ms").and_then(Value::as_u64).unwrap_or(30).clamp(10,200) as u32,
         limiter_enabled: settings.pointer("/audio/limiter_enabled").and_then(Value::as_bool).unwrap_or(true),
+        auto_reconnect: settings.pointer("/audio/auto_reconnect_devices").and_then(Value::as_bool).unwrap_or(true),
     }
 }
 
@@ -639,6 +703,7 @@ fn update_settings(settings: Value, state: State<'_, AppState>, app: tauri::AppH
         || old_config.noise_gate_enabled != new_config.noise_gate_enabled
         || old_config.latency_ms != new_config.latency_ms
         || old_config.limiter_enabled != new_config.limiter_enabled
+        || old_config.auto_reconnect != new_config.auto_reconnect
         || (old_config.noise_gate_threshold - new_config.noise_gate_threshold).abs() > f32::EPSILON;
     let initially_muted = state.emergency_muted.lock().map(|value|*value).unwrap_or(false);
     if let Ok(mut audio) = state.audio.lock() {
@@ -1223,10 +1288,26 @@ mod peak_limiter_tests {
     use rodio::buffer::SamplesBuffer;
 
     #[test]
-    fn limiter_caps_positive_and_negative_peaks() {
-        let source = SamplesBuffer::new(1, 48_000, vec![-1.5_f32, -0.4, 0.4, 1.5]);
+    fn lookahead_limiter_keeps_positive_and_negative_peaks_below_ceiling() {
+        let source = SamplesBuffer::new(1, 1_000, vec![-1.5_f32, -0.4, 0.4, 1.5]);
         let output = PeakLimiter::new(source).collect::<Vec<_>>();
-        assert_eq!(output, vec![-0.98, -0.4, 0.4, 0.98]);
+        assert!(output.iter().all(|sample| sample.abs() <= 0.980_001));
+    }
+
+    #[test]
+    fn lookahead_limiter_reduces_gain_before_a_transient() {
+        let source = SamplesBuffer::new(1, 1_000, vec![0.5_f32, 0.5, 2.0, 0.0, 0.0]);
+        let output = PeakLimiter::new(source).collect::<Vec<_>>();
+        assert!(output[0] < 0.5);
+        assert!(output[1] < 0.5);
+        assert!(output[2].abs() <= 0.980_001);
+    }
+
+    #[test]
+    fn lookahead_limiter_preserves_quiet_audio_without_gain_reduction() {
+        let source = SamplesBuffer::new(1, 48_000, vec![-0.4_f32, 0.2, 0.1]);
+        let output = PeakLimiter::new(source).collect::<Vec<_>>();
+        assert_eq!(output, vec![-0.4, 0.2, 0.1]);
     }
 }
 
