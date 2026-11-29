@@ -8,32 +8,28 @@ Soundbolt is a Windows-first soundboard desktop application built with Tauri 2, 
 
 This repository contains the Soundbolt dashboard and the first native desktop-runtime foundation.
 
-### Available in this milestone
-- Tauri 2 desktop application configuration
-- SQLite persistence for settings, soundboards, local sounds, and game profiles
-- Import local audio files by reference (original files are not copied)
-- Local audio playback through the default Windows output device
-- Per-sound volume and playback count
-- Stop all playback and emergency mute
-- Settings import/export
-- Installed and portable data-directory selection
+### Implemented in the current feature branch
+- Tauri 2 Windows desktop runtime with a SQLite-backed settings, soundboard, sound and game-profile store
+- Local audio import by reference and playback to the default Windows playback device
+- Dedicated audio worker thread, per-sound volume, playback count, Stop All and emergency mute
+- System-tray menu (open, stop all, mute, quit) and close-to-tray behavior
+- Default global shortcuts: `Ctrl+Shift+S` (toggle window), `Ctrl+Shift+X` (stop all), `Ctrl+Shift+M` (emergency mute)
+- Game-profile creation/deletion, manual activation and optional process-name detection
+- Non-destructive WAV editor for 16-bit PCM WAV: trim, fade in/out and peak normalization
+- Settings import/export, installed/portable data-directory selection
+- Windows CI workflow for frontend and native build verification
 
-### Verification
-- A Windows CI workflow builds the frontend and native Tauri executable on every pull request and feature-branch push.
-- The soundboard's play action invokes the native local playback command.
-- The global Stop All control invokes the native stop-all command.
+### Still not implemented / not verified
+- Dual simultaneous playback buses (headphones + virtual microphone)
+- Real microphone capture, passthrough, mixing, noise gate and limiter
+- Per-sound global hotkey registration, hold/toggle/loop/queue playback modes and mouse side buttons
+- Audio output device selection and automatic device reconnection
+- Myinstants, Voicy and 101Soundboards provider adapters
+- Local speech recognition and voice-trigger execution
+- Full editor support for MP3/OGG/FLAC/M4A, waveform preview, pitch and speed processing
+- Production installer and portable package validation on clean Windows machines
 
-### Planned / not implemented yet
-- Virtual microphone output and real microphone mixing
-- Multiple independently selectable audio output buses
-- Global hotkey registration and mouse side-button hooks
-- Automatic game process detection
-- Online provider adapters (Myinstants, Voicy, 101Soundboards)
-- Local voice recognition
-- Audio device selection and automatic reconnect
-- Full tray menu and Windows startup configuration
-
-The UI includes screens for several planned features. A visible setting or screen does not mean its underlying service is already implemented.
+A screen, saved setting, or control is not proof that a service is active. The items above distinguish implemented behavior from the remaining roadmap. The native Windows build must pass CI before this branch is considered build-verified.
 
 ## Requirements
 
