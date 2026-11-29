@@ -17,6 +17,7 @@ import { soundboltApi } from "./lib/tauriBridge";
 import type {
   AppRuntimeInfo,
   AppSettings,
+  AudioDevice,
   GameProfile,
   NavSection,
   SoundItem,
@@ -38,6 +39,7 @@ export function App() {
   const [soundboards, setSoundboards] = useState<Soundboard[]>([]);
   const [sounds, setSounds] = useState<SoundItem[]>([]);
   const [profiles, setProfiles] = useState<GameProfile[]>([]);
+  const [audioDevices, setAudioDevices] = useState<AudioDevice[]>([]);
   const [emergencyMuted, setEmergencyMuted] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -62,13 +64,14 @@ export function App() {
     let mounted = true;
     async function bootstrap() {
       try {
-        const [info, loadedSettings, boards, allSounds, loadedProfiles] =
+        const [info, loadedSettings, boards, allSounds, loadedProfiles, loadedAudioDevices] =
           await Promise.all([
             soundboltApi.getRuntimeInfo(),
             soundboltApi.getSettings(),
             soundboltApi.getSoundboards(),
             soundboltApi.getSounds(),
             soundboltApi.getGameProfiles(),
+            soundboltApi.getAudioDevices(),
           ]);
         if (!mounted) return;
         setRuntimeInfo(info);
@@ -77,6 +80,7 @@ export function App() {
         setSoundboards(boards);
         setSounds(allSounds);
         setProfiles(loadedProfiles);
+        setAudioDevices(loadedAudioDevices);
       } catch (err) {
         if (mounted) {
           setErrorBanner(
