@@ -107,10 +107,14 @@ impl AudioEngine {
                     host.default_output_device()
                 } else {
                     host.output_devices().ok().and_then(|devices| devices.into_iter().find(|d| d.name().ok().as_deref() == Some(config.personal_device.as_str())))
-                        .or_else(|| host.default_output_device())
                 };
                 let Some(device) = device else {
-                    let _ = ready_tx.send(Err("No personal audio output device is available.".into()));
+                    let message = if config.personal_device.is_empty() || config.personal_device == "Default Windows Playback Device" {
+                        "No default personal audio output device is available.".to_string()
+                    } else {
+                        format!("Selected personal audio output '{}' is unavailable. Reconnect it or choose another device.", config.personal_device)
+                    };
+                    let _ = ready_tx.send(Err(message));
                     return;
                 };
                 match OutputStream::try_from_device(&device) {
@@ -154,10 +158,14 @@ impl AudioEngine {
                     host.default_input_device()
                 } else {
                     host.input_devices().ok().and_then(|devices| devices.into_iter().find(|d| d.name().ok().as_deref() == Some(config.microphone_device.as_str())))
-                        .or_else(|| host.default_input_device())
                 };
                 let Some(input_device) = input_device else {
-                    let _ = ready_tx.send(Err("Microphone passthrough is enabled, but no input device was found.".into()));
+                    let message = if config.microphone_device.is_empty() || config.microphone_device == "Default Windows Microphone" {
+                        "Microphone passthrough is enabled, but no default input device was found.".to_string()
+                    } else {
+                        format!("Selected microphone '{}' is unavailable. Reconnect it or choose another input device.", config.microphone_device)
+                    };
+                    let _ = ready_tx.send(Err(message));
                     return;
                 };
                 let supported = match input_device.default_input_config() {
