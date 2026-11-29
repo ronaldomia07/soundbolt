@@ -505,6 +505,11 @@ export function AudioMixerView({
           <div className="flex items-center justify-between text-xs text-zinc-200"><span>Real microphone level</span><span className="font-mono text-[#FB7185]">{settings.microphone.real_mic_volume}%</span></div>
           <input type="range" min={0} max={100} value={settings.microphone.real_mic_volume} onChange={(e) => onSaveSettings({ ...settings, microphone: { ...settings.microphone, real_mic_volume: Number(e.target.value) } })} className="sb-slider mt-3 w-full" />
         </div>
+        <div className="mt-3 max-w-sm rounded-lg border border-[#222638] bg-[#0D0E15] p-3">
+          <label className="inline-flex items-center gap-2 text-xs text-zinc-200"><input type="checkbox" checked={settings.microphone.noise_gate_enabled} onChange={(e) => onSaveSettings({ ...settings, microphone: { ...settings.microphone, noise_gate_enabled: e.target.checked } })} /> Enable microphone noise gate</label>
+          <div className="mt-3 flex items-center justify-between text-xs text-zinc-400"><span>Gate threshold</span><span className="font-mono text-[#FB7185]">{settings.microphone.noise_gate_threshold_db} dB</span></div>
+          <input type="range" min={-60} max={-30} value={settings.microphone.noise_gate_threshold_db} onChange={(e) => onSaveSettings({ ...settings, microphone: { ...settings.microphone, noise_gate_threshold_db: Number(e.target.value) } })} className="sb-slider mt-2 w-full" />
+        </div>
         <div className="mt-4 flex flex-wrap gap-5 text-xs text-zinc-300">
           <label className="inline-flex items-center gap-2"><input type="checkbox" checked={settings.audio.route_to_personal} onChange={(e) => onSaveSettings({ ...settings, audio: { ...settings.audio, route_to_personal: e.target.checked } })} /> Route to headphones / speakers</label>
           <label className="inline-flex items-center gap-2"><input type="checkbox" checked={settings.audio.route_to_virtual_mic} onChange={(e) => onSaveSettings({ ...settings, audio: { ...settings.audio, route_to_virtual_mic: e.target.checked } })} /> Route to virtual microphone</label>
