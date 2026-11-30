@@ -6,6 +6,7 @@ import {
   HardDrive,
   Headphones,
   Keyboard,
+  Mic,
   Palette,
   RotateCcw,
   Save,
