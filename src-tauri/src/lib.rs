@@ -578,9 +578,7 @@ fn default_settings() -> Value {
       "audio":{"master_volume":90,"sound_effects_volume":85,"personal_output_volume":85,"virtual_mic_volume":80,"personal_output_device":"Default Windows Playback Device","virtual_mic_device":"CABLE Input (VB-Audio Virtual Cable)","route_to_personal":true,"route_to_virtual_mic":false,"limiter_enabled":true,"sample_rate_hz":48000,"latency_ms":30,"auto_reconnect_devices":true},
       "microphone":{"input_device":"Default Windows Microphone","passthrough_enabled":false,"real_mic_volume":95,"noise_gate_enabled":true,"noise_gate_threshold_db":-48,"monitor_self":false},
       "hotkeys":{"toggle_window_shortcut":"Ctrl+Shift+S","stop_all_shortcut":"Ctrl+Shift+X","emergency_mute_shortcut":"Ctrl+Shift+M","global_hotkeys_enabled":false,"enable_mouse_buttons":false,"prevent_shortcut_conflicts":true},
-      "voice_triggers":{"enabled":false,"local_only":true,"confidence_threshold":0.78,"cooldown_ms":1500,"push_to_listen":false,"input_device":"Default Windows Microphone"},
       "game_detection":{"auto_switch_profiles":false,"scan_interval_ms":2000,"fallback_profile_id":"profile-default","notify_on_profile_switch":true},
-      "online_libraries":{"myinstants_enabled":false,"voicy_enabled":false,"soundboards101_enabled":false,"cache_streamed_sounds":true,"safe_search_filter":true},
       "storage":{"cache_limit_mb":512,"reference_local_files_in_place":true,"auto_clean_unused_cache":false},
       "performance":{"background_low_power_mode":true,"hardware_acceleration":true,"max_simultaneous_sounds":16},
       "advanced":{"restore_after_sleep":true,"diagnostic_logging":false,"portable_data_override":false}
