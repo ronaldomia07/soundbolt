@@ -68,26 +68,11 @@ const DEFAULT_BROWSER_SETTINGS: AppSettings = {
     enable_mouse_buttons: false,
     prevent_shortcut_conflicts: true,
   },
-  voice_triggers: {
-    enabled: false,
-    local_only: true,
-    confidence_threshold: 0.78,
-    cooldown_ms: 1500,
-    push_to_listen: false,
-    input_device: "Default Windows Microphone",
-  },
   game_detection: {
     auto_switch_profiles: false,
     scan_interval_ms: 2000,
     fallback_profile_id: "profile-default",
     notify_on_profile_switch: true,
-  },
-  online_libraries: {
-    myinstants_enabled: false,
-    voicy_enabled: false,
-    soundboards101_enabled: false,
-    cache_streamed_sounds: true,
-    safe_search_filter: false,
   },
   storage: {
     cache_limit_mb: 512,
