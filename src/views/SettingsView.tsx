@@ -7,7 +7,6 @@ import {
   Headphones,
   Keyboard,
   Mic,
-  Mic,
   Palette,
   RotateCcw,
   Save,
