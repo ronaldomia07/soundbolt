@@ -13,9 +13,7 @@ export type SettingsCategory =
   | "audio"
   | "microphone"
   | "hotkeys"
-  | "voice_triggers"
   | "game_detection"
-  | "online_libraries"
   | "storage"
   | "performance"
   | "advanced";
@@ -90,26 +88,11 @@ export interface AppSettings {
     enable_mouse_buttons: boolean;
     prevent_shortcut_conflicts: boolean;
   };
-  voice_triggers: {
-    enabled: boolean;
-    local_only: boolean;
-    confidence_threshold: number;
-    cooldown_ms: number;
-    push_to_listen: boolean;
-    input_device: string;
-  };
   game_detection: {
     auto_switch_profiles: boolean;
     scan_interval_ms: number;
     fallback_profile_id: string;
     notify_on_profile_switch: boolean;
-  };
-  online_libraries: {
-    myinstants_enabled: boolean;
-    voicy_enabled: boolean;
-    soundboards101_enabled: boolean;
-    cache_streamed_sounds: boolean;
-    safe_search_filter: boolean;
   };
   storage: {
     cache_limit_mb: number;
