@@ -64,6 +64,7 @@ export function SoundboardView({
   const [newBoardDesc, setNewBoardDesc] = useState("");
   const [editingSoundId, setEditingSoundId] = useState<string | null>(null);
   const [activeTileId, setActiveTileId] = useState<string | null>(null);
+  const [capturingHotkeyId, setCapturingHotkeyId] = useState<string | null>(null);
 
   const boardSounds = useMemo(
     () => sounds.filter((s) => s.board_id === activeBoardId),
@@ -414,20 +415,58 @@ export function SoundboardView({
                   <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-[#25293B] bg-[#0C0D14] p-2.5 text-[11px]">
                     <div>
                       <label className="mb-1 block text-zinc-400">
-                        Keyboard Key
+                        Keyboard Shortcut
                       </label>
-                      <input
-                        type="text"
-                        defaultValue={sound.hotkey ?? ""}
-                        placeholder="e.g., F1"
-                        onBlur={(e) =>
-                          onUpdateSound({
-                            id: sound.id,
-                            hotkey: e.target.value.trim() || null,
-                          })
-                        }
-                        className="h-7 w-full rounded border border-[#272B3D] bg-[#131520] px-2 font-mono text-[11px] text-white outline-none focus:border-[#E11D48]"
-                      />
+                      <button
+                        type="button"
+                        onClick={() => setCapturingHotkeyId(sound.id)}
+                        onKeyDown={async (event) => {
+                          if (capturingHotkeyId !== sound.id) return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          if (event.key === "Escape") {
+                            setCapturingHotkeyId(null);
+                            return;
+                          }
+                          if (event.key === "Backspace" || event.key === "Delete") {
+                            await onUpdateSound({ id: sound.id, hotkey: null });
+                            setCapturingHotkeyId(null);
+                            return;
+                          }
+                          if (["Control", "Shift", "Alt", "Meta"].includes(event.key)) return;
+                          const keyMap: Record<string, string> = {
+                            " ": "SPACE",
+                            Escape: "ESC",
+                            ArrowUp: "UP",
+                            ArrowDown: "DOWN",
+                            ArrowLeft: "LEFT",
+                            ArrowRight: "RIGHT",
+                          };
+                          const key = keyMap[event.key] ?? event.key.toUpperCase();
+                          const modifiers = [
+                            event.ctrlKey ? "CTRL" : "",
+                            event.altKey ? "ALT" : "",
+                            event.shiftKey ? "SHIFT" : "",
+                            event.metaKey ? "SUPER" : "",
+                          ].filter(Boolean);
+                          const shortcut = [...modifiers, key].join("+");
+                          try {
+                            await onUpdateSound({ id: sound.id, hotkey: shortcut });
+                          } finally {
+                            setCapturingHotkeyId(null);
+                          }
+                        }}
+                        onBlur={() => setCapturingHotkeyId(null)}
+                        className={`h-7 w-full rounded border px-2 text-left font-mono text-[11px] outline-none transition ${
+                          capturingHotkeyId === sound.id
+                            ? "border-[#E11D48] bg-[#24131B] text-white"
+                            : "border-[#272B3D] bg-[#131520] text-zinc-200 hover:border-[#454B61]"
+                        }`}
+                      >
+                        {capturingHotkeyId === sound.id
+                          ? "Press shortcut… (Esc to cancel)"
+                          : sound.hotkey || "Click to assign"}
+                      </button>
                     </div>
                     <div>
                       <label className="mb-1 block text-zinc-400">
