@@ -3,7 +3,6 @@ import type { AppRuntimeInfo, GameProfile, NavSection, SoundItem, Soundboard } f
 
 interface HomeViewProps {
   runtimeInfo: AppRuntimeInfo | null;
-  settings: import("../types/soundbolt").AppSettings;
   soundboards: Soundboard[];
   sounds: SoundItem[];
   activeProfile: GameProfile | undefined;
@@ -53,7 +52,7 @@ export function HomeView({ runtimeInfo, soundboards, sounds, activeProfile, onNa
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#252833] bg-[#111319] px-4 py-4">
         <div>
           <p className="text-sm font-medium text-white">Ready when you are</p>
-          <p className="mt-1 text-xs text-zinc-500">{activeProfile?.name ?? "Default desktop"} · {runtimeInfo?.distribution_mode ?? "Desktop"} build</p>
+          <p className="mt-1 text-xs text-zinc-500">{activeProfile?.name ?? "Default desktop"} · {runtimeInfo?.distribution_mode === "portable" ? "Portable" : "Installed"} build</p>
         </div>
         <button type="button" onClick={() => onNavigate("settings")} className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-zinc-300 transition hover:bg-[#20232D] hover:text-white"><Settings2 className="h-4 w-4" /> Settings</button>
       </section>

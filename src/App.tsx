@@ -306,7 +306,6 @@ export function App() {
           {activeSection === "home" && (
             <HomeView
               runtimeInfo={runtimeInfo}
-              settings={settings}
               soundboards={soundboards}
               sounds={sounds}
               activeProfile={activeProfile}
