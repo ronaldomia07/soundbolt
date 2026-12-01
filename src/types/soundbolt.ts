@@ -1,12 +1,10 @@
 export type NavSection =
   | "home"
   | "soundboard"
-  | "online_library"
   | "my_sounds"
   | "keybinds"
   | "game_profiles"
   | "audio_mixer"
-  | "voice_triggers"
   | "settings";
 
 export type SettingsCategory =
@@ -15,9 +13,7 @@ export type SettingsCategory =
   | "audio"
   | "microphone"
   | "hotkeys"
-  | "voice_triggers"
   | "game_detection"
-  | "online_libraries"
   | "storage"
   | "performance"
   | "advanced";
@@ -92,26 +88,11 @@ export interface AppSettings {
     enable_mouse_buttons: boolean;
     prevent_shortcut_conflicts: boolean;
   };
-  voice_triggers: {
-    enabled: boolean;
-    local_only: boolean;
-    confidence_threshold: number;
-    cooldown_ms: number;
-    push_to_listen: boolean;
-    input_device: string;
-  };
   game_detection: {
     auto_switch_profiles: boolean;
     scan_interval_ms: number;
     fallback_profile_id: string;
     notify_on_profile_switch: boolean;
-  };
-  online_libraries: {
-    myinstants_enabled: boolean;
-    voicy_enabled: boolean;
-    soundboards101_enabled: boolean;
-    cache_streamed_sounds: boolean;
-    safe_search_filter: boolean;
   };
   storage: {
     cache_limit_mb: number;
@@ -183,6 +164,28 @@ export interface UpdateSoundInput {
   is_favorite?: boolean;
 }
 
+export interface EditWavInput {
+  source_path: string;
+  trim_start_ms: number;
+  trim_end_ms: number | null;
+  fade_in_ms: number;
+  fade_out_ms: number;
+  normalize: boolean;
+  speed_ratio: number;
+  gain_db: number;
+  remove_silence: boolean;
+  silence_threshold_db: number;
+}
+
+export interface NewGameProfileInput {
+  name: string;
+  executable_name: string;
+  board_id: string;
+  virtual_mic_enabled: boolean;
+  personal_audio_enabled: boolean;
+  voice_triggers_enabled: boolean;
+}
+
 export interface GameProfile {
   id: string;
   name: string;
@@ -193,4 +196,10 @@ export interface GameProfile {
   voice_triggers_enabled: boolean;
   is_active: boolean;
   created_at: string;
+}
+
+export interface AudioDevice {
+  name: string;
+  direction: "input" | "output";
+  is_default: boolean;
 }

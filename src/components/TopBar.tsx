@@ -31,11 +31,6 @@ const SECTION_META: Record<
     subtitle: "Organize boards, assign hotkeys, and manage sound tiles",
     showSearch: true,
   },
-  online_library: {
-    title: "Online Library",
-    subtitle: "Discover and stream sounds from integrated providers",
-    showSearch: true,
-  },
   my_sounds: {
     title: "My Sounds",
     subtitle: "Local audio library referenced directly from disk",
@@ -52,10 +47,6 @@ const SECTION_META: Record<
   audio_mixer: {
     title: "Audio Mixer",
     subtitle: "Dual-bus routing to Personal Output and Virtual Microphone",
-  },
-  voice_triggers: {
-    title: "Voice Triggers",
-    subtitle: "Optional local speech phrase triggers (privacy-first)",
   },
   settings: {
     title: "Settings",

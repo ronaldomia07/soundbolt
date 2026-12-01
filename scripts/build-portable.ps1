@@ -26,15 +26,19 @@ try {
     if ($Target -eq "installer") {
         pnpm tauri build
     } else {
-        pnpm tauri build --no-bundle
-
         $ExeCandidates = @(
+            (Join-Path $RootDir "src-tauri\target\release\soundbolt.exe"),
             (Join-Path $env:CARGO_TARGET_DIR "release\soundbolt.exe"),
             (Join-Path $env:CARGO_TARGET_DIR "x86_64-pc-windows-gnu\release\soundbolt.exe")
         )
         $TargetExe = $ExeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
         if (-not $TargetExe) {
-            throw "Release binary soundbolt.exe not found in $($env:CARGO_TARGET_DIR)"
+            Write-Host "Release binary not found; compiling portable target..."
+            pnpm tauri build --no-bundle
+            $TargetExe = $ExeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        }
+        if (-not $TargetExe) {
+            throw "Release binary soundbolt.exe not found. Run pnpm tauri build first or check the Rust target directory."
         }
 
         $PortableDir = Join-Path $RootDir "dist-portable\Soundbolt-Portable"

@@ -3,7 +3,6 @@ import {
   Cpu,
   Download,
   Gamepad2,
-  Globe,
   HardDrive,
   Headphones,
   Keyboard,
@@ -12,7 +11,6 @@ import {
   RotateCcw,
   Save,
   Settings2,
-  Sliders,
   Upload,
   Wrench,
 } from "lucide-react";
@@ -41,9 +39,7 @@ const CATEGORIES: Array<{
   { id: "audio", label: "Audio", icon: Headphones },
   { id: "microphone", label: "Microphone", icon: Mic },
   { id: "hotkeys", label: "Hotkeys", icon: Keyboard },
-  { id: "voice_triggers", label: "Voice Triggers", icon: Sliders },
   { id: "game_detection", label: "Game Detection", icon: Gamepad2 },
-  { id: "online_libraries", label: "Online Libraries", icon: Globe },
   { id: "storage", label: "Storage", icon: HardDrive },
   { id: "performance", label: "Performance", icon: Cpu },
   { id: "advanced", label: "Advanced", icon: Wrench },
@@ -54,11 +50,13 @@ function ToggleRow({
   description,
   checked,
   onChange,
+  disabled = false,
 }: {
   label: string;
   description: string;
   checked: boolean;
   onChange: (val: boolean) => void;
+  disabled?: boolean;
 }) {
   return (
     <div className="flex items-center justify-between gap-4 rounded-xl border border-[#202333] bg-[#0D0E15] px-4 py-3">
@@ -70,8 +68,9 @@ function ToggleRow({
         type="button"
         role="switch"
         aria-checked={checked}
+        disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
           checked ? "bg-[#E11D48]" : "bg-[#25293B]"
         }`}
       >
@@ -112,28 +111,65 @@ export function SettingsView({
 
   async function commit(next: AppSettings, msg = "Settings saved to SQLite.") {
     setDraft(next);
-    await onSaveSettings(next);
-    setStatusBanner(msg);
+    setStatusBanner(null);
+    try {
+      await onSaveSettings(next);
+      setStatusBanner(msg);
+    } catch (error) {
+      setStatusBanner(
+        `Could not save settings: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   async function handleExportClick() {
-    const json = await onExportSettings();
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "soundbolt-settings-backup.json";
-    a.click();
-    URL.revokeObjectURL(url);
-    setStatusBanner("Exported settings backup JSON.");
+    setStatusBanner(null);
+    try {
+      const json = await onExportSettings();
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "soundbolt-settings-backup.json";
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatusBanner("Exported settings backup JSON.");
+    } catch (error) {
+      setStatusBanner(
+        `Could not export settings: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   async function handleImportApply() {
-    if (!importJsonText.trim()) return;
-    await onImportSettings(importJsonText);
-    setShowImportBox(false);
-    setImportJsonText("");
-    setStatusBanner("Imported settings backup successfully.");
+    if (!importJsonText.trim()) {
+      setStatusBanner("Paste a settings backup before importing.");
+      return;
+    }
+    setStatusBanner(null);
+    try {
+      await onImportSettings(importJsonText);
+      setShowImportBox(false);
+      setImportJsonText("");
+      setStatusBanner("Imported settings backup successfully.");
+    } catch (error) {
+      setStatusBanner(
+        `Could not import settings: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  async function handleResetClick() {
+    setStatusBanner(null);
+    try {
+      await onResetSettings();
+      setDraft(settings);
+      setStatusBanner("Settings reset to defaults.");
+    } catch (error) {
+      setStatusBanner(
+        `Could not reset settings: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   return (
@@ -196,7 +232,7 @@ export function SettingsView({
             </button>
             <button
               type="button"
-              onClick={onResetSettings}
+              onClick={handleResetClick}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#272B3D] bg-[#161925] px-3 text-xs font-medium text-zinc-300 hover:border-rose-500/60 hover:text-rose-300"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -206,7 +242,15 @@ export function SettingsView({
         </div>
 
         {statusBanner && (
-          <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-300">
+          <div
+            role="status"
+            aria-live="polite"
+            className={`rounded-lg border px-3.5 py-2 text-xs ${
+              statusBanner.startsWith("Could not") || statusBanner.startsWith("Paste")
+                ? "border-rose-500/35 bg-rose-500/10 text-rose-300"
+                : "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+            }`}
+          >
             {statusBanner}
           </div>
         )}
@@ -378,8 +422,8 @@ export function SettingsView({
               }
             />
             <ToggleRow
-              label="Output Peak Limiter"
-              description="Prevent clipping and distortion when layering simultaneous sounds."
+              label="Output Peak Ceiling"
+              description="Uses 5 ms per-source look-ahead and a 50 ms gain release to control short peaks. This is not a post-mix loudness compressor."
               checked={draft.audio.limiter_enabled}
               onChange={(val) =>
                 commit({
@@ -390,7 +434,7 @@ export function SettingsView({
             />
             <ToggleRow
               label="Auto-Reconnect Disconnected Devices"
-              description="Recover automatically when USB headsets or virtual devices reset."
+              description="Monitors selected output and microphone devices, drops stale streams, and rebuilds audio when endpoints reappear. Playback failures also trigger a one-time engine restart."
               checked={draft.audio.auto_reconnect_devices}
               onChange={(val) =>
                 commit({
@@ -402,9 +446,11 @@ export function SettingsView({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="rounded-xl border border-[#202333] bg-[#0D0E15] p-3.5">
                 <label className="mb-1.5 block text-xs font-semibold text-zinc-200">
-                  Sample Rate
+                  Sample Rate (device-managed)
                 </label>
+                <p className="mb-2 text-[10px] text-zinc-500">The audio backend currently uses the selected device's native format; this preference is not applied.</p>
                 <select
+                  disabled
                   value={draft.audio.sample_rate_hz}
                   onChange={(e) =>
                     commit({
@@ -423,9 +469,18 @@ export function SettingsView({
                 </select>
               </div>
               <div className="rounded-xl border border-[#202333] bg-[#0D0E15] p-3.5">
-                <label className="mb-1.5 block text-xs font-semibold text-zinc-200">
-                  Target Buffer Latency ({draft.audio.latency_ms} ms)
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-zinc-200">
+                    Target Buffer Latency ({draft.audio.latency_ms} ms)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => commit(draft, "Audio latency saved.")}
+                    className="rounded-md border border-[#3A3040] bg-[#211722] px-2.5 py-1 text-[10px] font-semibold text-rose-200 hover:border-rose-500/60"
+                  >
+                    Apply
+                  </button>
+                </div>
                 <input
                   type="range"
                   min={5}
@@ -433,7 +488,7 @@ export function SettingsView({
                   step={5}
                   value={draft.audio.latency_ms}
                   onChange={(e) =>
-                    commit({
+                    setDraft({
                       ...draft,
                       audio: {
                         ...draft.audio,
@@ -443,6 +498,9 @@ export function SettingsView({
                   }
                   className="sb-slider mt-2 w-full"
                 />
+                <p className="mt-1 text-[10px] text-zinc-500">
+                  Changes are applied once, after you press Apply, to avoid restarting audio while dragging.
+                </p>
               </div>
             </div>
           </div>
@@ -477,7 +535,8 @@ export function SettingsView({
             />
             <ToggleRow
               label="Monitor Own Microphone"
-              description="Route your real mic back into your personal headphones."
+              description="Not implemented yet — microphone passthrough currently feeds the virtual output only."
+              disabled
               checked={draft.microphone.monitor_self}
               onChange={(val) =>
                 commit({
@@ -579,36 +638,6 @@ export function SettingsView({
           </div>
         )}
 
-        {activeCategory === "voice_triggers" && (
-          <div className="space-y-3">
-            <ToggleRow
-              label="Enable Local Voice Activation"
-              description="Disabled by default. Runs offline speech recognition without affecting mic passthrough."
-              checked={draft.voice_triggers.enabled}
-              onChange={(val) =>
-                commit({
-                  ...draft,
-                  voice_triggers: { ...draft.voice_triggers, enabled: val },
-                })
-              }
-            />
-            <ToggleRow
-              label="Push-to-Listen Mode"
-              description="Only analyze wake phrases while a listen key is held."
-              checked={draft.voice_triggers.push_to_listen}
-              onChange={(val) =>
-                commit({
-                  ...draft,
-                  voice_triggers: {
-                    ...draft.voice_triggers,
-                    push_to_listen: val,
-                  },
-                })
-              }
-            />
-          </div>
-        )}
-
         {activeCategory === "game_detection" && (
           <div className="space-y-3">
             <ToggleRow
@@ -635,67 +664,6 @@ export function SettingsView({
                   game_detection: {
                     ...draft.game_detection,
                     notify_on_profile_switch: val,
-                  },
-                })
-              }
-            />
-          </div>
-        )}
-
-        {activeCategory === "online_libraries" && (
-          <div className="space-y-3">
-            <ToggleRow
-              label="Myinstants Provider"
-              description="Enable Myinstants search and discovery (Milestone 4 adapter)."
-              checked={draft.online_libraries.myinstants_enabled}
-              onChange={(val) =>
-                commit({
-                  ...draft,
-                  online_libraries: {
-                    ...draft.online_libraries,
-                    myinstants_enabled: val,
-                  },
-                })
-              }
-            />
-            <ToggleRow
-              label="Voicy Provider"
-              description="Enable Voicy search and discovery (Milestone 4 adapter)."
-              checked={draft.online_libraries.voicy_enabled}
-              onChange={(val) =>
-                commit({
-                  ...draft,
-                  online_libraries: {
-                    ...draft.online_libraries,
-                    voicy_enabled: val,
-                  },
-                })
-              }
-            />
-            <ToggleRow
-              label="101Soundboards Provider"
-              description="Enable 101Soundboards search and discovery (Milestone 4 adapter)."
-              checked={draft.online_libraries.soundboards101_enabled}
-              onChange={(val) =>
-                commit({
-                  ...draft,
-                  online_libraries: {
-                    ...draft.online_libraries,
-                    soundboards101_enabled: val,
-                  },
-                })
-              }
-            />
-            <ToggleRow
-              label="Cache Streamed Sounds Locally"
-              description="Store permitted streamed audio in cache for instant repeat playback."
-              checked={draft.online_libraries.cache_streamed_sounds}
-              onChange={(val) =>
-                commit({
-                  ...draft,
-                  online_libraries: {
-                    ...draft.online_libraries,
-                    cache_streamed_sounds: val,
                   },
                 })
               }

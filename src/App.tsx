@@ -10,13 +10,12 @@ import {
   GameProfilesView,
   KeybindsView,
   MySoundsView,
-  OnlineLibraryView,
-  VoiceTriggersView,
 } from "./views/FoundationViews";
 import { soundboltApi } from "./lib/tauriBridge";
 import type {
   AppRuntimeInfo,
   AppSettings,
+  AudioDevice,
   GameProfile,
   NavSection,
   SoundItem,
@@ -31,13 +30,14 @@ function fileNameWithoutExt(path: string): string {
 }
 
 export function App() {
-  const [activeSection, setActiveSection] = useState<NavSection>("home");
+  const [activeSection, setActiveSection] = useState<NavSection>("soundboard");
   const [searchQuery, setSearchQuery] = useState("");
   const [runtimeInfo, setRuntimeInfo] = useState<AppRuntimeInfo | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [soundboards, setSoundboards] = useState<Soundboard[]>([]);
   const [sounds, setSounds] = useState<SoundItem[]>([]);
   const [profiles, setProfiles] = useState<GameProfile[]>([]);
+  const [audioDevices, setAudioDevices] = useState<AudioDevice[]>([]);
   const [emergencyMuted, setEmergencyMuted] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -62,13 +62,14 @@ export function App() {
     let mounted = true;
     async function bootstrap() {
       try {
-        const [info, loadedSettings, boards, allSounds, loadedProfiles] =
+        const [info, loadedSettings, boards, allSounds, loadedProfiles, loadedAudioDevices] =
           await Promise.all([
             soundboltApi.getRuntimeInfo(),
             soundboltApi.getSettings(),
             soundboltApi.getSoundboards(),
             soundboltApi.getSounds(),
             soundboltApi.getGameProfiles(),
+            soundboltApi.getAudioDevices(),
           ]);
         if (!mounted) return;
         setRuntimeInfo(info);
@@ -77,6 +78,7 @@ export function App() {
         setSoundboards(boards);
         setSounds(allSounds);
         setProfiles(loadedProfiles);
+        setAudioDevices(loadedAudioDevices);
       } catch (err) {
         if (mounted) {
           setErrorBanner(
@@ -105,6 +107,30 @@ export function App() {
       .listenEvent<AppSettings>("soundbolt://settings-updated", (updated) => {
         setSettings(updated);
         refreshRuntime();
+      })
+      .then((u) => unlisteners.push(u));
+
+    soundboltApi
+      .listenEvent<string>("soundbolt://game-profile-changed", async (profileId) => {
+        try {
+          const [nextProfiles, nextSettings] = await Promise.all([
+            soundboltApi.getGameProfiles(),
+            soundboltApi.getSettings(),
+          ]);
+          setProfiles(nextProfiles);
+          const profile = nextProfiles.find((item) => item.id === profileId);
+          if (profile) {
+            const updated = {
+              ...nextSettings,
+              general: { ...nextSettings.general, active_board_id: profile.board_id },
+            };
+            await soundboltApi.updateSettings(updated);
+            setSettings(updated);
+            showToast(`Auto-switched to ${profile.name}`);
+          }
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : "Game profile switch failed");
+        }
       })
       .then((u) => unlisteners.push(u));
 
@@ -264,7 +290,14 @@ export function App() {
           onSearchChange={setSearchQuery}
           emergencyMuted={emergencyMuted}
           onToggleEmergencyMute={handleToggleEmergencyMute}
-          onStopAll={() => showToast("Stop All Sounds triggered")}
+          onStopAll={async () => {
+            try {
+              await soundboltApi.stopAllSounds();
+              showToast("All sounds stopped");
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : "Could not stop sounds");
+            }
+          }}
           onHideToTray={() => soundboltApi.hideToTray()}
           runtimeInfo={runtimeInfo}
         />
@@ -273,7 +306,6 @@ export function App() {
           {activeSection === "home" && (
             <HomeView
               runtimeInfo={runtimeInfo}
-              settings={settings}
               soundboards={soundboards}
               sounds={sounds}
               activeProfile={activeProfile}
@@ -300,16 +332,23 @@ export function App() {
               onImportLocalFiles={handleImportLocalFiles}
               onUpdateSound={handleUpdateSound}
               onDeleteSound={handleDeleteSound}
-              onTriggerPreviewNotice={(sound) =>
-                showToast(
-                  `"${sound.name}" queued (audio DSP engine activates in Milestone 2)`,
-                )
-              }
+              onTriggerPreviewNotice={async (sound) => {
+                try {
+                  await soundboltApi.playSound(sound.id);
+                  showToast(`Playing ${sound.name}`);
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : "Could not play sound");
+                }
+              }}
+              onStopSound={async (id) => {
+                try {
+                  await soundboltApi.stopSound(id);
+                  showToast("Sound stopped");
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : "Could not stop sound");
+                }
+              }}
             />
-          )}
-
-          {activeSection === "online_library" && (
-            <OnlineLibraryView settings={settings} />
           )}
 
           {activeSection === "my_sounds" && (
@@ -318,6 +357,24 @@ export function App() {
               searchQuery={searchQuery}
               onImportLocalFiles={handleImportLocalFiles}
               onDeleteSound={handleDeleteSound}
+              onEditWav={async (sound, options) => {
+                if (!sound.file_path) return;
+                const output = await soundboltApi.editWav({ source_path: sound.file_path, ...options });
+                if (!output) return;
+                const created = await soundboltApi.addLocalSound({
+                  board_id: sound.board_id,
+                  name: `${sound.name} (edited)`,
+                  category: sound.category,
+                  file_path: output,
+                  hotkey: null,
+                  mouse_button: null,
+                  playback_mode: "tap",
+                  volume: sound.volume,
+                  icon_name: sound.icon_name,
+                });
+                setSounds((prev) => [created, ...prev]);
+                showToast("Edited WAV saved as a new sound");
+              }}
             />
           )}
 
@@ -330,19 +387,23 @@ export function App() {
               profiles={profiles}
               soundboards={soundboards}
               onActivateProfile={handleActivateProfile}
+              onCreateProfile={async (input) => {
+                const created = await soundboltApi.createGameProfile(input);
+                setProfiles((prev) => [...prev, created]);
+                showToast(`Created ${created.name} profile`);
+              }}
+              onDeleteProfile={async (id) => {
+                await soundboltApi.deleteGameProfile(id);
+                setProfiles((prev) => prev.filter((p) => p.id !== id));
+                showToast("Game profile deleted");
+              }}
             />
           )}
 
           {activeSection === "audio_mixer" && (
             <AudioMixerView
               settings={settings}
-              onSaveSettings={handleSaveSettings}
-            />
-          )}
-
-          {activeSection === "voice_triggers" && (
-            <VoiceTriggersView
-              settings={settings}
+              audioDevices={audioDevices}
               onSaveSettings={handleSaveSettings}
             />
           )}

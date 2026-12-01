@@ -1,10 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
   AppRuntimeInfo,
   AppSettings,
+  AudioDevice,
   GameProfile,
+  NewGameProfileInput,
+  EditWavInput,
   NewLocalSoundInput,
   SoundItem,
   Soundboard,
@@ -43,7 +46,7 @@ const DEFAULT_BROWSER_SETTINGS: AppSettings = {
     personal_output_device: "Default Windows Playback Device",
     virtual_mic_device: "CABLE Input (VB-Audio Virtual Cable)",
     route_to_personal: true,
-    route_to_virtual_mic: true,
+    route_to_virtual_mic: false,
     limiter_enabled: true,
     sample_rate_hz: 48000,
     latency_ms: 10,
@@ -51,7 +54,7 @@ const DEFAULT_BROWSER_SETTINGS: AppSettings = {
   },
   microphone: {
     input_device: "Default Windows Microphone",
-    passthrough_enabled: true,
+    passthrough_enabled: false,
     real_mic_volume: 95,
     noise_gate_enabled: true,
     noise_gate_threshold_db: -48,
@@ -61,30 +64,15 @@ const DEFAULT_BROWSER_SETTINGS: AppSettings = {
     toggle_window_shortcut: "Ctrl+Shift+S",
     stop_all_shortcut: "Ctrl+Shift+X",
     emergency_mute_shortcut: "Ctrl+Shift+M",
-    global_hotkeys_enabled: true,
-    enable_mouse_buttons: true,
+    global_hotkeys_enabled: false,
+    enable_mouse_buttons: false,
     prevent_shortcut_conflicts: true,
   },
-  voice_triggers: {
-    enabled: false,
-    local_only: true,
-    confidence_threshold: 0.78,
-    cooldown_ms: 1500,
-    push_to_listen: false,
-    input_device: "Default Windows Microphone",
-  },
   game_detection: {
-    auto_switch_profiles: true,
+    auto_switch_profiles: false,
     scan_interval_ms: 2000,
     fallback_profile_id: "profile-default",
     notify_on_profile_switch: true,
-  },
-  online_libraries: {
-    myinstants_enabled: true,
-    voicy_enabled: true,
-    soundboards101_enabled: true,
-    cache_streamed_sounds: true,
-    safe_search_filter: false,
   },
   storage: {
     cache_limit_mb: 512,
@@ -128,6 +116,11 @@ export const soundboltApi = {
         },
       ],
     };
+  },
+
+  async getAudioDevices(): Promise<AudioDevice[]> {
+    if (isTauriRuntime()) return invoke<AudioDevice[]>("get_audio_devices");
+    return [];
   },
 
   async getSettings(): Promise<AppSettings> {
@@ -281,11 +274,44 @@ export const soundboltApi = {
     return [];
   },
 
+  async createGameProfile(input: NewGameProfileInput): Promise<GameProfile> {
+    if (isTauriRuntime()) return invoke<GameProfile>("create_game_profile", { input });
+    throw new Error("Creating game profiles requires the desktop runtime");
+  },
+
+  async deleteGameProfile(profileId: string): Promise<void> {
+    if (isTauriRuntime()) await invoke("delete_game_profile", { profileId });
+  },
+
   async activateGameProfile(profileId: string): Promise<GameProfile[]> {
     if (isTauriRuntime()) {
       return invoke<GameProfile[]>("activate_game_profile", { profileId });
     }
     return [];
+  },
+
+  async editWav(input: EditWavInput): Promise<string | null> {
+    if (!isTauriRuntime()) throw new Error("Audio editing requires the desktop runtime");
+    const destination = await saveDialog({
+      title: "Save edited WAV",
+      defaultPath: "soundbolt-edited.wav",
+      filters: [{ name: "WAV Audio", extensions: ["wav"] }],
+    });
+    if (!destination) return null;
+    return invoke<string>("edit_wav", { input: { ...input, destination_path: destination } });
+  },
+
+  async playSound(id: string): Promise<void> {
+    if (isTauriRuntime()) await invoke("play_sound", { id });
+    else throw new Error("Audio playback requires the Soundbolt desktop runtime");
+  },
+
+  async stopSound(id: string): Promise<void> {
+    if (isTauriRuntime()) await invoke("stop_sound", { id });
+  },
+
+  async stopAllSounds(): Promise<void> {
+    if (isTauriRuntime()) await invoke("stop_all_sounds");
   },
 
   async pickLocalAudioFiles(): Promise<string[]> {
