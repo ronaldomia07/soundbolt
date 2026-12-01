@@ -184,7 +184,7 @@ enum AudioCommand {
 struct AudioEngine {
     sender: mpsc::Sender<AudioCommand>,
     config: AudioRoutingConfig,
-    initially_muted: bool,
+    muted_state: Arc<AtomicBool>,
     recovery_requested: Arc<AtomicBool>,
 }
 
@@ -195,6 +195,7 @@ impl AudioEngine {
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
         let engine_config = config.clone();
         let recovery_requested = Arc::new(AtomicBool::new(false));
+        let muted_state = Arc::new(AtomicBool::new(initially_muted));
         let worker_recovery_requested = recovery_requested.clone();
         std::thread::Builder::new().name("soundbolt-audio".into()).spawn(move || {
             let host = cpal::default_host();
@@ -458,7 +459,7 @@ impl AudioEngine {
             }
         }).map_err(|e| format!("Could not start audio worker: {e}"))?;
         ready_rx.recv().map_err(|e| format!("Audio worker stopped during startup: {e}"))??;
-        Ok(Self { sender, config: engine_config, initially_muted, recovery_requested })
+        Ok(Self { sender, config: engine_config, muted_state, recovery_requested })
     }
 
     fn take_recovery_request(&self) -> bool {
@@ -466,7 +467,8 @@ impl AudioEngine {
     }
 
     fn reconnect(&mut self) -> Result<(), String> {
-        let replacement = Self::new(self.config.clone(), self.initially_muted)?;
+        let muted = self.muted_state.load(Ordering::Acquire);
+        let replacement = Self::new(self.config.clone(), muted)?;
         *self = replacement;
         Ok(())
     }
@@ -507,7 +509,10 @@ impl AudioEngine {
 
     fn stop_one(&self, id: String) { let _ = self.sender.send(AudioCommand::StopOne(id)); }
     fn stop_all(&self) { let _ = self.sender.send(AudioCommand::StopAll); }
-    fn set_muted(&self, muted: bool) { let _ = self.sender.send(AudioCommand::SetMuted(muted)); }
+    fn set_muted(&self, muted: bool) {
+        self.muted_state.store(muted, Ordering::Release);
+        let _ = self.sender.send(AudioCommand::SetMuted(muted));
+    }
     fn update_gains(&self, personal_gain: f32, virtual_gain: f32, microphone_gain: f32) {
         let _ = self.sender.send(AudioCommand::UpdateGains { personal_gain, virtual_gain, microphone_gain });
     }
