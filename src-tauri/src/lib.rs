@@ -743,18 +743,21 @@ fn update_settings(settings: Value, state: State<'_, AppState>, app: tauri::AppH
         || old_config.limiter_enabled != new_config.limiter_enabled
         || old_config.auto_reconnect != new_config.auto_reconnect
         || (old_config.noise_gate_threshold - new_config.noise_gate_threshold).abs() > f32::EPSILON;
-    let initially_muted = state.emergency_muted.lock().map(|value|*value).unwrap_or(false);
-    if let Ok(mut audio) = state.audio.lock() {
-        if device_config_changed {
-            *audio = None;
-            if new_config.route_to_virtual && new_config.microphone_enabled {
-                match AudioEngine::new(new_config.clone(),initially_muted) {
-                    Ok(engine) => *audio = Some(engine),
-                    Err(error) => eprintln!("Soundbolt microphone passthrough: {error}"),
+    // Keep the mute state locked while replacing the engine so a concurrent
+    // emergency-mute action cannot be lost between reading and applying it.
+    if let Ok(muted) = state.emergency_muted.lock() {
+        if let Ok(mut audio) = state.audio.lock() {
+            if device_config_changed {
+                *audio = None;
+                if new_config.route_to_virtual && new_config.microphone_enabled {
+                    match AudioEngine::new(new_config.clone(), *muted) {
+                        Ok(engine) => *audio = Some(engine),
+                        Err(error) => eprintln!("Soundbolt microphone passthrough: {error}"),
+                    }
                 }
+            } else if let Some(engine) = audio.as_ref() {
+                engine.update_gains(new_config.personal_gain,new_config.virtual_gain,new_config.microphone_gain);
             }
-        } else if let Some(engine) = audio.as_ref() {
-            engine.update_gains(new_config.personal_gain,new_config.virtual_gain,new_config.microphone_gain);
         }
     }
     let launch = settings.pointer("/general/launch_on_startup").and_then(Value::as_bool).unwrap_or(false);
@@ -995,13 +998,16 @@ fn activate_game_profile(profile_id:String,state:State<'_,AppState>) -> Result<V
 
 fn reconfigure_audio_for_active_profile(state: &AppState) {
     let config = state.db.lock().ok().map(|db| audio_routing_config(&db));
-    let initially_muted = state.emergency_muted.lock().map(|value| *value).unwrap_or(false);
-    if let Ok(mut audio) = state.audio.lock() {
-        *audio = None;
-        if let Some(config) = config.filter(|config| config.route_to_virtual && config.microphone_enabled) {
-            match AudioEngine::new(config, initially_muted) {
-                Ok(engine) => *audio = Some(engine),
-                Err(error) => eprintln!("Soundbolt profile audio routing: {error}"),
+    // Use the same lock order as the mute command (mute state, then engine)
+    // so profile changes cannot recreate audio with a stale mute value.
+    if let Ok(muted) = state.emergency_muted.lock() {
+        if let Ok(mut audio) = state.audio.lock() {
+            *audio = None;
+            if let Some(config) = config.filter(|config| config.route_to_virtual && config.microphone_enabled) {
+                match AudioEngine::new(config, *muted) {
+                    Ok(engine) => *audio = Some(engine),
+                    Err(error) => eprintln!("Soundbolt profile audio routing: {error}"),
+                }
             }
         }
     }
@@ -1492,14 +1498,17 @@ fn start_audio_recovery(app: tauri::AppHandle) {
             };
             if !requested { continue; }
             last_attempt = std::time::Instant::now();
-            let muted = state.emergency_muted.lock().map(|value| *value).unwrap_or(false);
-            if let Ok(mut audio) = state.audio.lock() {
-                *audio = None;
-                match AudioEngine::new(config, muted) {
-                    Ok(engine) => *audio = Some(engine),
-                    Err(error) => eprintln!("Soundbolt audio device recovery: {error}"),
+            // Serialize mute changes with recovery. set_emergency_mute and the
+            // tray action take these locks in the same order.
+            if let Ok(muted) = state.emergency_muted.lock() {
+                if let Ok(mut audio) = state.audio.lock() {
+                    *audio = None;
+                    match AudioEngine::new(config, *muted) {
+                        Ok(engine) => *audio = Some(engine),
+                        Err(error) => eprintln!("Soundbolt audio device recovery: {error}"),
+                    }
                 }
-            };
+            }
         }
     });
 }
