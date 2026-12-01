@@ -1515,7 +1515,7 @@ fn start_audio_recovery(app: tauri::AppHandle) {
                         Err(error) => eprintln!("Soundbolt audio device recovery: {error}"),
                     }
                 }
-            }
+            };
         }
     });
 }
