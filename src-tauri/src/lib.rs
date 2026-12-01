@@ -942,13 +942,16 @@ fn delete_sound(id:String,state:State<'_,AppState>,app:tauri::AppHandle) -> Resu
 
 #[tauri::command]
 fn play_sound(id:String,state:State<'_,AppState>) -> Result<(),String> {
-    if state.emergency_muted.lock().map(|value|*value).unwrap_or(false) { return Err("Emergency mute is active".into()); }
     let (path,volume,config):(String,f32,AudioRoutingConfig)={let db=state.db.lock().map_err(|e|e.to_string())?;
       let (path,volume):(String,f64)=db.query_row("SELECT file_path,volume FROM sounds WHERE id=?1",params![id],|r|Ok((r.get::<_,Option<String>>(0)?.unwrap_or_default(),r.get(1)?))).map_err(|e|e.to_string())?;
       (path,volume as f32,audio_routing_config(&db))};
     if path.is_empty(){return Err("This sound has no local audio file.".into());}
+    // Lock mute state before audio, matching the emergency-mute handler.
+    let muted = state.emergency_muted.lock().map_err(|e|e.to_string())?;
+    if *muted { return Err("Emergency mute is active".into()); }
     let mut guard=state.audio.lock().map_err(|e|e.to_string())?;
-    if guard.is_none(){*guard=Some(AudioEngine::new(config,false)?);}
+    if guard.is_none(){*guard=Some(AudioEngine::new(config,*muted)?);}
+    drop(muted);
     let engine=guard.as_mut().unwrap();
     engine.play(id.clone(),PathBuf::from(path),volume)?;
     let db=state.db.lock().map_err(|e|e.to_string())?;
@@ -1069,7 +1072,6 @@ fn normalize_shortcut(value: &str) -> String {
 
 fn trigger_sound_shortcut(app: &tauri::AppHandle, shortcut: &str, pressed: bool) {
     let state = app.state::<AppState>();
-    if state.emergency_muted.lock().map(|value|*value).unwrap_or(false) { return; }
     let sound = {
         let db = match state.db.lock() { Ok(db) => db, Err(_) => return };
         let active_board: String = match db.query_row("SELECT json_extract(json,'$.general.active_board_id') FROM settings WHERE id=1",[],|r|r.get(0)) {
@@ -1094,10 +1096,15 @@ fn trigger_sound_shortcut(app: &tauri::AppHandle, shortcut: &str, pressed: bool)
     };
     let Some((id, path, volume, mode, config)) = sound else { return; };
     if path.is_empty() { return; }
+    // Recheck mute while holding its lock through engine creation; the first
+    // check would race with a mute toggle during sound lookup.
+    let muted = match state.emergency_muted.lock() { Ok(muted) => muted, Err(_) => return };
+    if *muted { return; }
     let mut audio = match state.audio.lock() { Ok(audio) => audio, Err(_) => return };
     if audio.is_none() {
-        match AudioEngine::new(config,false) { Ok(engine) => *audio = Some(engine), Err(error) => { eprintln!("Soundbolt audio: {error}"); return; } }
+        match AudioEngine::new(config,*muted) { Ok(engine) => *audio = Some(engine), Err(error) => { eprintln!("Soundbolt audio: {error}"); return; } }
     }
+    drop(muted);
     if let Some(engine) = audio.as_mut() {
         if let Err(error) = engine.trigger(id.clone(), PathBuf::from(path), volume, mode.clone(), pressed) {
             if pressed { eprintln!("Soundbolt shortcut playback: {error}"); }
